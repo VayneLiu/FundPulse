@@ -24,6 +24,7 @@ from backend.app.schemas import (
     ImportConfigResponse,
     QuotesBatchResponse,
     ScreenshotImportResponse,
+    StockIntradayResponse,
     StockKlinePeriod,
     StockKlineResponse,
     VerifyPasscodeRequest,
@@ -40,7 +41,7 @@ from backend.app.services.screenshot_importer import (
     import_from_screenshots,
     resolve_gemini_api_key,
 )
-from backend.app.services.stock_quotes import fetch_stock_kline
+from backend.app.services.stock_quotes import fetch_stock_intraday, fetch_stock_kline
 
 
 def get_fund_provider(request: Request) -> FundProvider:
@@ -152,6 +153,24 @@ async def import_fund_screenshot(
                 status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
             ) from exc
         raise HTTPException(status_code=502, detail=f"AI 截图识别失败：{msg[:160]}") from exc
+
+
+@router.get("/stock/intraday")
+async def get_stock_intraday(
+    request: Request,
+    secid: Annotated[str, Query(min_length=1, max_length=32, description="东方财富统一股票代码")],
+    name: Annotated[str, Query(max_length=40, description="股票简称兜底")] = "",
+) -> StockIntradayResponse:
+    """查询重仓股票当日分时走势与实时主力资金流入流出"""
+    result = await fetch_stock_intraday(
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        secid=secid,
+        name_hint=name.strip(),
+    )
+    if result is None:
+        raise HTTPException(status_code=422, detail="无效的股票代码格式")
+    return result
 
 
 @router.get("/stock/kline")

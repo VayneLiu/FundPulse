@@ -118,6 +118,67 @@ class StockKlineResponse(BaseModel):
     bars: list[StockKlineBar] = Field(default_factory=list)
 
 
+class StockIntradayPoint(BaseModel):
+    """股票分时单点数据"""
+
+    time: str
+    price: float
+    avg_price: float
+    volume: float = 0.0
+    amount: float = 0.0
+    change_pct: float = 0.0
+
+
+class StockMoneyFlowPoint(BaseModel):
+    """盘中分时资金累计净流入单点（单位：元）"""
+
+    time: str
+    main_net: float
+    super_large_net: float
+    large_net: float
+    medium_net: float
+    small_net: float
+
+
+class StockMoneyFlowSummary(BaseModel):
+    """当日实时资金流入流出汇总（单位：元）"""
+
+    available: bool = False
+    currency: Literal["CNY", "HKD", "USD"] = "CNY"
+    note: str = ""
+    main_inflow: float = 0.0
+    main_outflow: float = 0.0
+    main_net: float = 0.0
+    super_large_inflow: float = 0.0
+    super_large_outflow: float = 0.0
+    super_large_net: float = 0.0
+    large_inflow: float = 0.0
+    large_outflow: float = 0.0
+    large_net: float = 0.0
+    medium_inflow: float = 0.0
+    medium_outflow: float = 0.0
+    medium_net: float = 0.0
+    small_inflow: float = 0.0
+    small_outflow: float = 0.0
+    small_net: float = 0.0
+    total_inflow: float = 0.0
+    total_outflow: float = 0.0
+
+
+class StockIntradayResponse(BaseModel):
+    """股票分时走势与实时资金流向响应"""
+
+    secid: str
+    code: str
+    market: StockMarket
+    name: str
+    pre_close: float = 0.0
+    source: Literal["eastmoney", "tencent"] = "eastmoney"
+    points: list[StockIntradayPoint] = Field(default_factory=list)
+    money_flow_summary: StockMoneyFlowSummary = Field(default_factory=StockMoneyFlowSummary)
+    money_flow_series: list[StockMoneyFlowPoint] = Field(default_factory=list)
+
+
 class FundDetail(BaseModel):
     """单只基金详情（走势 + 重仓）"""
 

@@ -249,7 +249,7 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
                     {detail?.holdings && detail.holdings.length > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
                         <CandlestickChart className="h-3 w-3" aria-hidden="true" />
-                        点击股票看 K 线
+                        点击看分时 / K 线 / 资金
                       </span>
                     ) : null}
                   </div>

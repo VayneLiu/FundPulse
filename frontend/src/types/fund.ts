@@ -6,6 +6,8 @@ export type StockMarket = 'A' | 'HK' | 'US';
 
 export type StockKlinePeriod = 'day' | 'week' | 'month';
 
+export type StockChartTab = 'intraday' | StockKlinePeriod;
+
 export interface StockKlineBar {
   date: string;
   open: number;
@@ -24,6 +26,59 @@ export interface StockKlineResponse {
   period: StockKlinePeriod;
   source: 'eastmoney' | 'tencent';
   bars: StockKlineBar[];
+}
+
+export interface StockIntradayPoint {
+  time: string;
+  price: number;
+  avg_price: number;
+  volume: number;
+  amount: number;
+  change_pct: number;
+}
+
+export interface StockMoneyFlowPoint {
+  time: string;
+  main_net: number;
+  super_large_net: number;
+  large_net: number;
+  medium_net: number;
+  small_net: number;
+}
+
+export interface StockMoneyFlowSummary {
+  available: boolean;
+  currency: 'CNY' | 'HKD' | 'USD';
+  note: string;
+  main_inflow: number;
+  main_outflow: number;
+  main_net: number;
+  super_large_inflow: number;
+  super_large_outflow: number;
+  super_large_net: number;
+  large_inflow: number;
+  large_outflow: number;
+  large_net: number;
+  medium_inflow: number;
+  medium_outflow: number;
+  medium_net: number;
+  small_inflow: number;
+  small_outflow: number;
+  small_net: number;
+  total_inflow: number;
+  total_outflow: number;
+}
+
+export interface StockIntradayResponse {
+  secid: string;
+  code: string;
+  market: StockMarket;
+  name: string;
+  pre_close: number;
+  source: 'eastmoney' | 'tencent';
+  points: StockIntradayPoint[];
+  money_flow_summary: StockMoneyFlowSummary;
+  money_flow_series: StockMoneyFlowPoint[];
 }
 
 export interface FundSearchItem {

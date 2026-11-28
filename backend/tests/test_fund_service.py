@@ -25,8 +25,12 @@ from backend.app.services.screenshot_importer import (
 )
 from backend.app.services.stock_quotes import (
     normalize_secid,
+    parse_eastmoney_flow_series,
+    parse_eastmoney_flow_snapshot,
     parse_eastmoney_klines,
+    parse_eastmoney_trends,
     parse_tencent_klines,
+    parse_tencent_minute,
     parse_tencent_quotes,
     secid_to_tencent_code,
     secid_to_tencent_kline_code,
@@ -544,3 +548,156 @@ def test_stock_kline_parsers_and_api_failover():
 
             bad = client.get("/api/funds/stock/kline?secid=***")
             assert bad.status_code == 422
+
+
+def test_stock_intraday_and_money_flow_endpoint():
+    """验证分时走势解析（含过滤集合竞价）、腾讯备通道降级及实时资金流入流出接口"""
+    em_name, pre_close, pts = parse_eastmoney_trends(
+        {
+            "data": {
+                "name": "贵州茅台",
+                "preClose": 1469.0,
+                "trends": [
+                    "2026-11-27 09:15,1469.0,1469.0,1469.0,1469.0,0,0.0,1469.0",
+                    "2026-11-27 09:30,1470.0,1475.0,1476.0,1469.0,300,44250000.0,1472.5",
+                ],
+            }
+        },
+        market="A",
+    )
+    assert em_name == "贵州茅台"
+    assert pre_close == 1469.0
+    assert len(pts) == 1
+    assert pts[0].time == "09:30"
+    assert pts[0].change_pct == round((1475.0 - 1469.0) / 1469.0 * 100.0, 2)
+
+    qq_name, qq_pre, qq_pts = parse_tencent_minute(
+        {
+            "data": {
+                "sh600519": {
+                    "qt": {"sh600519": ["1", "贵州茅台", "600519", "1475.0", "1469.0"]},
+                    "data": {
+                        "data": [
+                            "0930 1470.00 100 14700000.00",
+                            "0931 1475.00 250 36825000.00",
+                        ]
+                    },
+                }
+            }
+        },
+        t_code="sh600519",
+    )
+    assert qq_name == "贵州茅台"
+    assert qq_pre == 1469.0
+    assert len(qq_pts) == 2
+    assert qq_pts[1].volume == 150.0
+
+    snap = parse_eastmoney_flow_snapshot(
+        {
+            "data": {
+                "f135": 300000000.0,
+                "f136": 200000000.0,
+                "f137": 100000000.0,
+                "f138": 180000000.0,
+                "f139": 100000000.0,
+                "f140": 80000000.0,
+                "f141": 120000000.0,
+                "f142": 100000000.0,
+                "f143": 20000000.0,
+                "f144": 90000000.0,
+                "f145": 110000000.0,
+                "f146": -20000000.0,
+                "f147": 60000000.0,
+                "f148": 140000000.0,
+                "f149": -80000000.0,
+            }
+        },
+        market="A",
+    )
+    assert snap.available is True
+    assert snap.main_net == 100000000.0
+    assert snap.total_inflow == 450000000.0
+
+    series = parse_eastmoney_flow_series(
+        {
+            "data": {
+                "klines": [
+                    "2026-11-27 09:31,15000000.0,-5000000.0,-10000000.0,5000000.0,10000000.0",
+                    "2026-11-27 09:32,25000000.0,-8000000.0,-17000000.0,9000000.0,16000000.0",
+                ]
+            }
+        }
+    )
+    assert len(series) == 2
+    assert series[-1].main_net == 25000000.0
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://push2his.eastmoney.com/api/qt/stock/trends2/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "贵州茅台",
+                        "preClose": 1469.0,
+                        "trends": [
+                            "2026-11-27 09:30,1470.0,1475.0,1476.0,1469.0,300,44250000.0,1472.5"
+                        ],
+                    }
+                },
+            )
+        )
+        mock.get("https://push2.eastmoney.com/api/qt/stock/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "f135": 300000000.0,
+                        "f136": 200000000.0,
+                        "f137": 100000000.0,
+                        "f138": 180000000.0,
+                        "f139": 100000000.0,
+                        "f140": 80000000.0,
+                        "f141": 120000000.0,
+                        "f142": 100000000.0,
+                        "f143": 20000000.0,
+                        "f144": 90000000.0,
+                        "f145": 110000000.0,
+                        "f146": -20000000.0,
+                        "f147": 60000000.0,
+                        "f148": 140000000.0,
+                        "f149": -80000000.0,
+                    }
+                },
+            )
+        )
+        mock.get("https://push2.eastmoney.com/api/qt/stock/fflow/kline/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "klines": [
+                            (
+                                "2026-11-27 09:31,15000000.0,-5000000.0,"
+                                "-10000000.0,5000000.0,10000000.0"
+                            )
+                        ]
+                    }
+                },
+            )
+        )
+
+        with TestClient(app) as client:
+            resp = client.get("/api/funds/stock/intraday?secid=1.600519")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["pre_close"] == 1469.0
+            assert len(body["points"]) == 1
+            assert body["money_flow_summary"]["available"] is True
+            assert body["money_flow_summary"]["main_net"] == 100000000.0
+            assert len(body["money_flow_series"]) == 1
+
+            us_resp = client.get("/api/funds/stock/intraday?secid=105.NVDA&name=英伟达")
+            assert us_resp.status_code == 200
+            us_body = us_resp.json()
+            assert us_body["money_flow_summary"]["available"] is False
+            assert "美股" in us_body["money_flow_summary"]["note"]

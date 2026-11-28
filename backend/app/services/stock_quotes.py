@@ -1,20 +1,30 @@
+import asyncio
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 from backend.app.schemas import (
+    StockIntradayPoint,
+    StockIntradayResponse,
     StockKlineBar,
     StockKlinePeriod,
     StockKlineResponse,
     StockMarket,
+    StockMoneyFlowPoint,
+    StockMoneyFlowSummary,
 )
 from backend.app.services.cache import AsyncTTLCache
+from backend.app.services.market_clock import get_market_status
 
 TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q={codes}"
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+TENCENT_MINUTE_URL = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
 EASTMONEY_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+EASTMONEY_TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
+EASTMONEY_FFLOW_KLINE_URL = "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get"
+EASTMONEY_STOCK_SNAPSHOT_URL = "https://push2.eastmoney.com/api/qt/stock/get"
 EASTMONEY_KLINE_KLT: dict[StockKlinePeriod, str] = {
     "day": "101",
     "week": "102",
@@ -324,6 +334,419 @@ async def fetch_stock_kline(
     )
     if isinstance(result, StockKlineResponse):
         # 命中缓存时若外部传入更友好的中文名且缓存名称为纯代码，顺手补全展示名
+        if name_hint and result.name == result.code:
+            return result.model_copy(update={"name": name_hint})
+        return result
+    return None
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or val == "-" or val == "":
+        return None
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return None
+
+
+def _market_currency(market: StockMarket) -> Literal["CNY", "HKD", "USD"]:
+    if market == "HK":
+        return "HKD"
+    if market == "US":
+        return "USD"
+    return "CNY"
+
+
+def parse_eastmoney_trends(
+    payload: dict[str, Any],
+    market: StockMarket,
+) -> tuple[str, float, list[StockIntradayPoint]]:
+    """解析东方财富分时走势 trends2 响应"""
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return "", 0.0, []
+    name = str(data.get("name") or "").strip()
+    pre_close = _safe_float(data.get("preClose")) or 0.0
+    raw_trends = data.get("trends")
+    if not isinstance(raw_trends, list):
+        return name, pre_close, []
+
+    points: list[StockIntradayPoint] = []
+    for line in raw_trends:
+        if not isinstance(line, str):
+            continue
+        parts = line.split(",")
+        if len(parts) < 8:
+            continue
+        ts_full = parts[0].strip()
+        time_str = ts_full.split(" ")[-1] if " " in ts_full else ts_full
+        # 过滤 A 股与港股开盘前集合竞价空点，保证分时曲线聚焦连续竞价
+        if market in {"A", "HK"} and time_str < "09:30":
+            continue
+        price = _safe_float(parts[2])
+        if price is None or price <= 0:
+            continue
+        volume = _safe_float(parts[5]) or 0.0
+        amount = _safe_float(parts[6]) or 0.0
+        avg_price = _safe_float(parts[7])
+        if avg_price is None or avg_price <= 0:
+            avg_price = price
+
+        change_pct = (
+            round((price - pre_close) / pre_close * 100.0, 2) if pre_close > 0 else 0.0
+        )
+        points.append(
+            StockIntradayPoint(
+                time=time_str,
+                price=price,
+                avg_price=round(avg_price, 4),
+                volume=volume,
+                amount=amount,
+                change_pct=change_pct,
+            )
+        )
+
+    return name, pre_close, points
+
+
+def parse_tencent_minute(
+    payload: dict[str, Any],
+    t_code: str,
+) -> tuple[str, float, list[StockIntradayPoint]]:
+    """解析腾讯分时备通道 minute/query 响应"""
+    root = payload.get("data")
+    if not isinstance(root, dict):
+        return "", 0.0, []
+    stock_obj = root.get(t_code)
+    if not isinstance(stock_obj, dict):
+        return "", 0.0, []
+
+    name = ""
+    pre_close = 0.0
+    qt = stock_obj.get("qt")
+    if isinstance(qt, dict):
+        qt_row = qt.get(t_code) or next(iter(qt.values()), None)
+        if isinstance(qt_row, list) and len(qt_row) > 4:
+            name = str(qt_row[1]).strip()
+            pre_close = _safe_float(qt_row[4]) or 0.0
+
+    data_wrap = stock_obj.get("data")
+    rows = data_wrap.get("data") if isinstance(data_wrap, dict) else None
+    if not isinstance(rows, list):
+        return name, pre_close, []
+
+    points: list[StockIntradayPoint] = []
+    prev_cum_vol = 0.0
+    prev_cum_amt = 0.0
+    for row in rows:
+        if not isinstance(row, str):
+            continue
+        parts = row.split()
+        if len(parts) < 3:
+            continue
+        hhmm = parts[0].strip()
+        time_str = f"{hhmm[:2]}:{hhmm[2:]}" if len(hhmm) == 4 else hhmm
+        price = _safe_float(parts[1])
+        if price is None or price <= 0:
+            continue
+        cum_vol = _safe_float(parts[2]) or 0.0
+        cum_amt = _safe_float(parts[3]) if len(parts) >= 4 else None
+        bar_vol = max(0.0, cum_vol - prev_cum_vol)
+        bar_amt = max(0.0, (cum_amt or 0.0) - prev_cum_amt) if cum_amt is not None else 0.0
+        prev_cum_vol = cum_vol
+        if cum_amt is not None:
+            prev_cum_amt = cum_amt
+
+        # A 股腾讯分时成交量单位为手（100 股），估算累计均价
+        avg_price = price
+        if cum_amt is not None and cum_vol > 0:
+            unit = 100.0 if t_code.startswith(("sh", "sz", "bj")) else 1.0
+            est_avg = cum_amt / (cum_vol * unit)
+            if 0.5 * price <= est_avg <= 1.5 * price:
+                avg_price = round(est_avg, 4)
+
+        change_pct = (
+            round((price - pre_close) / pre_close * 100.0, 2) if pre_close > 0 else 0.0
+        )
+        points.append(
+            StockIntradayPoint(
+                time=time_str,
+                price=price,
+                avg_price=avg_price,
+                volume=bar_vol,
+                amount=bar_amt,
+                change_pct=change_pct,
+            )
+        )
+    return name, pre_close, points
+
+
+def parse_eastmoney_flow_snapshot(
+    payload: dict[str, Any],
+    market: StockMarket,
+) -> StockMoneyFlowSummary:
+    """解析东方财富实时主力/超大单/大单/中单/小单资金流入流出汇总（单位：元）"""
+    currency = _market_currency(market)
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return StockMoneyFlowSummary(available=False, currency=currency)
+
+    main_in = _safe_float(data.get("f135"))
+    main_out = _safe_float(data.get("f136"))
+    main_net = _safe_float(data.get("f137"))
+    super_in = _safe_float(data.get("f138"))
+    super_out = _safe_float(data.get("f139"))
+    super_net = _safe_float(data.get("f140"))
+    large_in = _safe_float(data.get("f141"))
+    large_out = _safe_float(data.get("f142"))
+    large_net = _safe_float(data.get("f143"))
+    med_in = _safe_float(data.get("f144"))
+    med_out = _safe_float(data.get("f145"))
+    med_net = _safe_float(data.get("f146"))
+    small_in = _safe_float(data.get("f147"))
+    small_out = _safe_float(data.get("f148"))
+    small_net = _safe_float(data.get("f149"))
+
+    # 全部关键字段缺失则认为该市场/标的未提供拆单资金流向
+    if main_in is None and main_out is None and main_net is None:
+        return StockMoneyFlowSummary(available=False, currency=currency)
+
+    m_in = main_in or 0.0
+    m_out = main_out or 0.0
+    m_net = main_net if main_net is not None else (m_in - m_out)
+    s_in = super_in or 0.0
+    s_out = super_out or 0.0
+    s_net = super_net if super_net is not None else (s_in - s_out)
+    l_in = large_in or 0.0
+    l_out = large_out or 0.0
+    l_net = large_net if large_net is not None else (l_in - l_out)
+    md_in = med_in or 0.0
+    md_out = med_out or 0.0
+    md_net = med_net if med_net is not None else (md_in - md_out)
+    sm_in = small_in or 0.0
+    sm_out = small_out or 0.0
+    sm_net = small_net if small_net is not None else (sm_in - sm_out)
+
+    total_in = m_in + md_in + sm_in
+    total_out = m_out + md_out + sm_out
+    if total_in == 0.0 and total_out == 0.0 and m_net == 0.0:
+        return StockMoneyFlowSummary(available=False, currency=currency)
+
+    return StockMoneyFlowSummary(
+        available=True,
+        currency=currency,
+        main_inflow=m_in,
+        main_outflow=m_out,
+        main_net=m_net,
+        super_large_inflow=s_in,
+        super_large_outflow=s_out,
+        super_large_net=s_net,
+        large_inflow=l_in,
+        large_outflow=l_out,
+        large_net=l_net,
+        medium_inflow=md_in,
+        medium_outflow=md_out,
+        medium_net=md_net,
+        small_inflow=sm_in,
+        small_outflow=sm_out,
+        small_net=sm_net,
+        total_inflow=total_in,
+        total_outflow=total_out,
+    )
+
+
+def parse_eastmoney_flow_series(payload: dict[str, Any]) -> list[StockMoneyFlowPoint]:
+    """解析东方财富盘中分时主力资金净流入序列（单位：元）"""
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return []
+    raw_lines = data.get("klines")
+    if not isinstance(raw_lines, list):
+        return []
+
+    series: list[StockMoneyFlowPoint] = []
+    for line in raw_lines:
+        if not isinstance(line, str):
+            continue
+        parts = line.split(",")
+        if len(parts) < 6:
+            continue
+        ts_full = parts[0].strip()
+        time_str = ts_full.split(" ")[-1] if " " in ts_full else ts_full
+        main_net = _safe_float(parts[1])
+        small_net = _safe_float(parts[2])
+        med_net = _safe_float(parts[3])
+        large_net = _safe_float(parts[4])
+        super_net = _safe_float(parts[5])
+        if main_net is None:
+            continue
+        series.append(
+            StockMoneyFlowPoint(
+                time=time_str,
+                main_net=main_net,
+                small_net=small_net or 0.0,
+                medium_net=med_net or 0.0,
+                large_net=large_net or 0.0,
+                super_large_net=super_net or 0.0,
+            )
+        )
+    return series
+
+
+async def fetch_stock_intraday(
+    client: httpx.AsyncClient,
+    cache: AsyncTTLCache,
+    secid: str,
+    name_hint: str = "",
+) -> StockIntradayResponse | None:
+    """
+    并发拉取单只股票的当日分时走势与实时资金流入流出（支持 A 股 / 港股 / 美股）：
+    - 分时主通道东方财富 trends2，失败自动降级腾讯 minute 接口
+    - 资金流向支持 A 股全量拆单明细与盘中净流入曲线，非披露市场优雅降级提示
+    """
+    norm = normalize_secid(secid)
+    if norm is None:
+        return None
+    norm_secid, market, pure_code = norm
+    currency = _market_currency(market)
+    ttl = 20.0 if get_market_status() == "trading" else 120.0
+    cache_key = f"intraday:{norm_secid}"
+
+    async def _fetch_trends() -> tuple[
+        str, float, Literal["eastmoney", "tencent"], list[StockIntradayPoint]
+    ]:
+        try:
+            resp = await client.get(
+                EASTMONEY_TRENDS_URL,
+                params={
+                    "secid": norm_secid,
+                    "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
+                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+                    "ndays": "1",
+                },
+                headers=KLINE_HEADERS,
+            )
+            resp.raise_for_status()
+            em_name, pre_close, pts = parse_eastmoney_trends(resp.json(), market)
+            if pts:
+                return em_name, pre_close, "eastmoney", pts
+        except (httpx.HTTPError, OSError, ValueError):
+            pass
+
+        t_code = secid_to_tencent_kline_code(norm_secid)
+        if t_code:
+            try:
+                resp = await client.get(
+                    TENCENT_MINUTE_URL,
+                    params={"code": t_code},
+                    headers={"Referer": "https://gu.qq.com/"},
+                )
+                resp.raise_for_status()
+                qq_name, pre_close, pts = parse_tencent_minute(resp.json(), t_code)
+                if pts:
+                    return qq_name, pre_close, "tencent", pts
+            except (httpx.HTTPError, OSError, ValueError):
+                pass
+
+        return "", 0.0, "eastmoney", []
+
+    async def _fetch_flow_snapshot() -> StockMoneyFlowSummary:
+        if market == "US":
+            return StockMoneyFlowSummary(
+                available=False,
+                currency=currency,
+                note="美股交易所未公开盘中主力/散户拆单资金流向数据",
+            )
+        try:
+            resp = await client.get(
+                EASTMONEY_STOCK_SNAPSHOT_URL,
+                params={
+                    "secid": norm_secid,
+                    "fields": (
+                        "f57,f58,f60,f135,f136,f137,f138,f139,f140,"
+                        "f141,f142,f143,f144,f145,f146,f147,f148,f149"
+                    ),
+                },
+                headers=KLINE_HEADERS,
+            )
+            resp.raise_for_status()
+            summary = parse_eastmoney_flow_snapshot(resp.json(), market)
+            if not summary.available and not summary.note:
+                summary.note = (
+                    "该港股暂未提供实时拆单资金流向明细"
+                    if market == "HK"
+                    else "暂无最新主力资金流向数据"
+                )
+            return summary
+        except (httpx.HTTPError, OSError, ValueError):
+            return StockMoneyFlowSummary(
+                available=False,
+                currency=currency,
+                note="资金流向数据暂时不可用，请稍后重试",
+            )
+
+    async def _fetch_flow_series() -> list[StockMoneyFlowPoint]:
+        # 仅 A 股分时资金流向口径稳定为人民币元；美股无此接口、港股口径单位存在差异
+        if market != "A":
+            return []
+        try:
+            resp = await client.get(
+                EASTMONEY_FFLOW_KLINE_URL,
+                params={
+                    "secid": norm_secid,
+                    "lmt": "0",
+                    "klt": "1",
+                    "fields1": "f1,f2,f3,f7",
+                    "fields2": "f51,f52,f53,f54,f55,f56",
+                },
+                headers=KLINE_HEADERS,
+            )
+            resp.raise_for_status()
+            return parse_eastmoney_flow_series(resp.json())
+        except (httpx.HTTPError, OSError, ValueError):
+            return []
+
+    async def _load() -> StockIntradayResponse:
+        (name, pre_close, src, pts), summary, flow_series = await asyncio.gather(
+            _fetch_trends(),
+            _fetch_flow_snapshot(),
+            _fetch_flow_series(),
+        )
+        # 若快照暂无但盘中资金流序列有数据，用最后一根净流入兜底展示
+        if not summary.available and flow_series:
+            last = flow_series[-1]
+            summary = StockMoneyFlowSummary(
+                available=True,
+                currency=currency,
+                main_net=last.main_net,
+                super_large_net=last.super_large_net,
+                large_net=last.large_net,
+                medium_net=last.medium_net,
+                small_net=last.small_net,
+            )
+
+        return StockIntradayResponse(
+            secid=norm_secid,
+            code=pure_code,
+            market=market,
+            name=name or name_hint or pure_code,
+            pre_close=pre_close,
+            source=src,
+            points=pts,
+            money_flow_summary=summary,
+            money_flow_series=flow_series,
+        )
+
+    result = await cache.get_or_load(
+        cache_key,
+        ttl=ttl,
+        loader=_load,
+        should_cache=lambda item: (
+            isinstance(item, StockIntradayResponse)
+            and (len(item.points) > 0 or item.money_flow_summary.available)
+        ),
+    )
+    if isinstance(result, StockIntradayResponse):
         if name_hint and result.name == result.code:
             return result.model_copy(update={"name": name_hint})
         return result
