@@ -1,0 +1,46 @@
+# FundPulse 自动构建与部署至 Google Cloud Run（由 Cloud Build 触发器执行）
+steps:
+  # 1. 构建多阶段 Docker 镜像（前端静态资源 + FastAPI 后端）
+  - name: gcr.io/cloud-builders/docker
+    id: build-image
+    args:
+      - build
+      - -t
+      - asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse:$COMMIT_SHA
+      - -t
+      - asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse:latest
+      - .
+
+  # 2. 推送镜像至 Artifact Registry
+  - name: gcr.io/cloud-builders/docker
+    id: push-image
+    args:
+      - push
+      - --all-tags
+      - asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse
+
+  # 3. 滚动更新 Cloud Run 服务（不覆盖已有环境变量，保留成本与并发护栏）
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-cloud-run
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - fundpulse
+      - --image=asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse:$COMMIT_SHA
+      - --region=asia-east1
+      - --platform=managed
+      - --allow-unauthenticated
+      - --min-instances=0
+      - --max-instances=2
+      - --cpu=1
+      - --memory=512Mi
+      - --concurrency=80
+      - --timeout=300
+
+images:
+  - asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse:$COMMIT_SHA
+  - asia-east1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/fundpulse:latest
+
+options:
+  logging: CLOUD_LOGGING_ONLY

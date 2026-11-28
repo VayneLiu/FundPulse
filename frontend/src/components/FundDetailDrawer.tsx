@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { CandlestickChart, Loader2, X } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -10,8 +10,9 @@ import {
   YAxis,
 } from 'recharts';
 import type { ThemeMode } from '../hooks/useTheme';
-import type { FundDetail, FundQuote, StockMarket } from '../types/fund';
+import type { FundDetail, FundQuote, HoldingStock, StockMarket } from '../types/fund';
 import { formatNav, formatPercent, trendTextClass } from '../utils/calc';
+import { StockKlineModal } from './StockKlineModal';
 
 interface FundDetailDrawerProps {
   code: string | null;
@@ -40,8 +41,10 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<RangeKey>('3m');
+  const [selectedStock, setSelectedStock] = useState<HoldingStock | null>(null);
 
   useEffect(() => {
+    setSelectedStock(null);
     if (!code) {
       setDetail(null);
       return;
@@ -70,13 +73,13 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
   }, [code]);
 
   useEffect(() => {
-    if (!code) return;
+    if (!code || selectedStock) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [code, onClose]);
+  }, [code, selectedStock, onClose]);
 
   const chartData = useMemo(() => {
     if (!detail?.history?.length) return [];
@@ -241,7 +244,15 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
               {/* 前十大重仓股与三市场实时表现 */}
               <section className="rounded-xl border border-slate-800 bg-[#0E1223] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-100">前十大重仓股（实时行情）</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-slate-100">前十大重仓股（实时行情）</h3>
+                    {detail?.holdings && detail.holdings.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                        <CandlestickChart className="h-3 w-3" aria-hidden="true" />
+                        点击股票看 K 线
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="text-xs text-slate-400">
                     {detail?.holdings_report_date ? (
                       <span>季报截止 {detail.holdings_report_date}</span>
@@ -269,7 +280,20 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
                         {detail.holdings.map((stock) => {
                           const mBadge = MARKET_BADGE[stock.market];
                           return (
-                            <tr key={`${stock.market}-${stock.code}`}>
+                            <tr
+                              key={`${stock.market}-${stock.code}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setSelectedStock(stock)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedStock(stock);
+                                }
+                              }}
+                              title={`点击查看 ${stock.name} K 线图`}
+                              className="group cursor-pointer transition-colors hover:bg-slate-800/45 focus-visible:bg-slate-800/45 focus-visible:outline-none"
+                            >
                               <td className="py-2.5 pr-2">
                                 <div className="flex items-center gap-2">
                                   <span
@@ -277,8 +301,14 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
                                   >
                                     {mBadge.label}
                                   </span>
-                                  <span className="font-medium text-slate-100">{stock.name}</span>
+                                  <span className="font-medium text-slate-100 transition-colors group-hover:text-sky-300">
+                                    {stock.name}
+                                  </span>
                                   <span className="font-mono-num text-slate-500">{stock.code}</span>
+                                  <CandlestickChart
+                                    className="h-3.5 w-3.5 shrink-0 text-slate-500 opacity-60 transition-all group-hover:text-sky-400 group-hover:opacity-100"
+                                    aria-hidden="true"
+                                  />
                                 </div>
                               </td>
                               <td className="px-2 py-2.5 text-right">
@@ -320,6 +350,15 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
           )}
         </div>
       </aside>
+
+      {/* 股票前复权 K 线弹窗 */}
+      <StockKlineModal
+        stock={selectedStock}
+        holdings={detail?.holdings ?? []}
+        theme={theme}
+        onSelectStock={setSelectedStock}
+        onClose={() => setSelectedStock(null)}
+      />
     </div>
   );
 }

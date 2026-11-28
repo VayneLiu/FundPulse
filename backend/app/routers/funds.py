@@ -24,6 +24,8 @@ from backend.app.schemas import (
     ImportConfigResponse,
     QuotesBatchResponse,
     ScreenshotImportResponse,
+    StockKlinePeriod,
+    StockKlineResponse,
     VerifyPasscodeRequest,
     VerifyPasscodeResponse,
 )
@@ -38,6 +40,7 @@ from backend.app.services.screenshot_importer import (
     import_from_screenshots,
     resolve_gemini_api_key,
 )
+from backend.app.services.stock_quotes import fetch_stock_kline
 
 
 def get_fund_provider(request: Request) -> FundProvider:
@@ -149,6 +152,28 @@ async def import_fund_screenshot(
                 status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
             ) from exc
         raise HTTPException(status_code=502, detail=f"AI 截图识别失败：{msg[:160]}") from exc
+
+
+@router.get("/stock/kline")
+async def get_stock_kline(
+    request: Request,
+    secid: Annotated[str, Query(min_length=1, max_length=32, description="东方财富统一股票代码")],
+    period: Annotated[StockKlinePeriod, Query(description="K 线周期：day / week / month")] = "day",
+    limit: Annotated[int, Query(ge=30, le=180, description="返回 K 线根数")] = 90,
+    name: Annotated[str, Query(max_length=40, description="股票简称兜底")] = "",
+) -> StockKlineResponse:
+    """查询重仓股票前复权 K 线数据（支持 A 股 / 港股 / 美股，主备双通道自动切换）"""
+    result = await fetch_stock_kline(
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        secid=secid,
+        period=period,
+        limit=limit,
+        name_hint=name.strip(),
+    )
+    if result is None:
+        raise HTTPException(status_code=422, detail="无效的股票代码格式")
+    return result
 
 
 @router.get("/{code}/detail")

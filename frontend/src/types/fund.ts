@@ -4,6 +4,28 @@ export type MarketStatus = 'trading' | 'lunch_break' | 'after_hours_settlement' 
 
 export type StockMarket = 'A' | 'HK' | 'US';
 
+export type StockKlinePeriod = 'day' | 'week' | 'month';
+
+export interface StockKlineBar {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  volume: number;
+  change_pct: number | null;
+}
+
+export interface StockKlineResponse {
+  secid: string;
+  code: string;
+  market: StockMarket;
+  name: string;
+  period: StockKlinePeriod;
+  source: 'eastmoney' | 'tencent';
+  bars: StockKlineBar[];
+}
+
 export interface FundSearchItem {
   code: string;
   name: string;

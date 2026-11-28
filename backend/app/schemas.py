@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 QuoteSource = Literal["confirmed", "official", "holdings_estimate", "nav_only"]
 MarketStatus = Literal["trading", "lunch_break", "after_hours_settlement", "closed"]
 StockMarket = Literal["A", "HK", "US"]
+StockKlinePeriod = Literal["day", "week", "month"]
 
 
 class HealthResponse(BaseModel):
@@ -91,6 +92,30 @@ class HoldingStock(BaseModel):
     weight_pct: float
     price: float | None = None
     change_pct: float | None = None
+
+
+class StockKlineBar(BaseModel):
+    """股票单根 K 线数据（前复权）"""
+
+    date: str
+    open: float
+    close: float
+    high: float
+    low: float
+    volume: float = 0.0
+    change_pct: float | None = None
+
+
+class StockKlineResponse(BaseModel):
+    """股票 K 线响应（支持 A 股 / 港股 / 美股日周月 K）"""
+
+    secid: str
+    code: str
+    market: StockMarket
+    name: str
+    period: StockKlinePeriod
+    source: Literal["eastmoney", "tencent"]
+    bars: list[StockKlineBar] = Field(default_factory=list)
 
 
 class FundDetail(BaseModel):

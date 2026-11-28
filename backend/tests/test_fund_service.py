@@ -24,8 +24,12 @@ from backend.app.services.screenshot_importer import (
     score_candidate,
 )
 from backend.app.services.stock_quotes import (
+    normalize_secid,
+    parse_eastmoney_klines,
+    parse_tencent_klines,
     parse_tencent_quotes,
     secid_to_tencent_code,
+    secid_to_tencent_kline_code,
 )
 
 SAMPLE_JJCC_HTML = """
@@ -439,3 +443,104 @@ def test_screenshot_import_endpoint_mocked():
             assert row["matched_code"] == "161725"
             assert row["shares"] == round(34937.03 / 0.5707, 2)
             assert row["cost_price"] == round((34937.03 + 12030.74) / row["shares"], 4)
+
+
+def test_stock_kline_parsers_and_api_failover():
+    """验证 A/HK/US 代码规范化、K 线解析以及主通道异常自动切换腾讯备通道"""
+    assert normalize_secid("1.600519") == ("1.600519", "A", "600519")
+    assert normalize_secid("116.00700") == ("116.00700", "HK", "00700")
+    assert normalize_secid("105.NVDA") == ("105.NVDA", "US", "NVDA")
+    assert secid_to_tencent_kline_code("105.NVDA") == "usNVDA.OQ"
+    assert secid_to_tencent_kline_code("106.BABA") == "usBABA.N"
+
+    em_name, em_bars = parse_eastmoney_klines(
+        {
+            "data": {
+                "name": "贵州茅台",
+                "klines": [
+                    "2026-11-26,1450.00,1470.00,1480.00,1445.00,45000,1.38",
+                    "2026-11-27,1472.00,1500.00,1505.00,1468.00,52000,2.04",
+                ],
+            }
+        }
+    )
+    assert em_name == "贵州茅台"
+    assert len(em_bars) == 2
+    assert em_bars[-1].close == 1500.0
+    assert em_bars[-1].change_pct == 2.04
+
+    qq_name, qq_bars = parse_tencent_klines(
+        {
+            "data": {
+                "usNVDA.OQ": {
+                    "day": [
+                        ["2026-11-26", "140.00", "145.00", "146.00", "139.00", "100000"],
+                        ["2026-11-27", "146.00", "152.25", "153.00", "145.50", "120000"],
+                    ],
+                    "qt": {"usNVDA.OQ": ["200", "英伟达", "NVDA.OQ"]},
+                }
+            }
+        },
+        t_code="usNVDA.OQ",
+        period="day",
+    )
+    assert qq_name == "英伟达"
+    assert len(qq_bars) == 2
+    assert qq_bars[1].change_pct == 5.0
+
+    with respx.mock(assert_all_called=False) as mock:
+        # 东方财富主通道成功（A 股）
+        mock.get(
+            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+            params__contains={"secid": "1.600519"},
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "贵州茅台",
+                        "klines": ["2026-11-27,1472.00,1500.00,1505.00,1468.00,52000,2.04"],
+                    }
+                },
+            )
+        )
+        # 东方财富主通道 500 -> 自动切换腾讯备通道（美股）
+        mock.get(
+            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+            params__contains={"secid": "105.NVDA"},
+        ).mock(return_value=httpx.Response(500))
+        mock.get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "usNVDA.OQ": {
+                            "day": [
+                                ["2026-11-26", "140.00", "145.00", "146.00", "139.00", "100000"],
+                                ["2026-11-27", "146.00", "152.25", "153.00", "145.50", "120000"],
+                            ],
+                            "qt": {"usNVDA.OQ": ["200", "英伟达", "NVDA.OQ"]},
+                        }
+                    }
+                },
+            )
+        )
+
+        with TestClient(app) as client:
+            ok_em = client.get("/api/funds/stock/kline?secid=1.600519&period=day&limit=60")
+            assert ok_em.status_code == 200
+            em_data = ok_em.json()
+            assert em_data["source"] == "eastmoney"
+            assert em_data["market"] == "A"
+            assert em_data["bars"][0]["close"] == 1500.0
+
+            ok_qq = client.get("/api/funds/stock/kline?secid=105.NVDA&period=day&limit=60")
+            assert ok_qq.status_code == 200
+            qq_data = ok_qq.json()
+            assert qq_data["source"] == "tencent"
+            assert qq_data["market"] == "US"
+            assert qq_data["name"] == "英伟达"
+            assert len(qq_data["bars"]) == 2
+
+            bad = client.get("/api/funds/stock/kline?secid=***")
+            assert bad.status_code == 422
