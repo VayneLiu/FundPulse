@@ -1,0 +1,166 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+QuoteSource = Literal["confirmed", "official", "holdings_estimate", "nav_only"]
+MarketStatus = Literal["trading", "lunch_break", "after_hours_settlement", "closed"]
+StockMarket = Literal["A", "HK", "US"]
+
+
+class HealthResponse(BaseModel):
+    """健康检查响应"""
+
+    status: Literal["ok"] = "ok"
+    app: str
+    market_status: MarketStatus
+    server_time: str
+
+
+class FundSearchItem(BaseModel):
+    """基金搜索候选项"""
+
+    code: str = Field(description="6 位基金代码")
+    name: str = Field(description="基金简称")
+    fund_type: str = Field(default="", description="基金类型")
+    pinyin: str = Field(default="", description="拼音简拼")
+    nav: float | None = Field(default=None, description="最新官方净值")
+    nav_date: str | None = Field(default=None, description="净值日期")
+
+
+class FundSearchResponse(BaseModel):
+    """基金模糊搜索结果"""
+
+    query: str
+    items: list[FundSearchItem]
+
+
+class FundQuote(BaseModel):
+    """单只基金实时行情与估值快照"""
+
+    code: str = Field(description="6 位基金代码")
+    name: str = Field(description="基金简称")
+    fund_type: str = Field(default="", description="基金类型")
+    nav: float | None = Field(default=None, description="最新官方单位净值")
+    nav_date: str | None = Field(default=None, description="官方净值日期 YYYY-MM-DD")
+    nav_change_pct: float | None = Field(default=None, description="最新官方日涨跌幅(%)")
+    estimated_nav: float | None = Field(default=None, description="盘中估算净值")
+    estimated_change_pct: float | None = Field(default=None, description="盘中估算涨跌幅(%)")
+    estimate_time: str | None = Field(default=None, description="估值更新时间")
+    source: QuoteSource = Field(description="数据来源四态标识")
+    holdings_coverage_pct: float | None = Field(
+        default=None,
+        description="重仓股加权估算时前十大重仓合计占净值比(%)",
+    )
+    holdings_report_date: str | None = Field(
+        default=None,
+        description="重仓股季报截止日期",
+    )
+    sparkline: list[float] = Field(
+        default_factory=list,
+        description="近 20 个交易日单位净值迷你走势点（盘中含最新估算点）",
+    )
+
+
+class QuotesBatchResponse(BaseModel):
+    """批量基金估值响应"""
+
+    market_status: MarketStatus
+    market_label: str
+    server_time: str
+    today_date: str
+    confirmed_count: int
+    total_count: int
+    quotes: list[FundQuote]
+
+
+class NetWorthPoint(BaseModel):
+    """历史净值走势单点"""
+
+    date: str
+    nav: float
+    change_pct: float | None = None
+
+
+class HoldingStock(BaseModel):
+    """基金前十大重仓股明细"""
+
+    code: str
+    secid: str
+    market: StockMarket
+    name: str
+    weight_pct: float
+    price: float | None = None
+    change_pct: float | None = None
+
+
+class FundDetail(BaseModel):
+    """单只基金详情（走势 + 重仓）"""
+
+    code: str
+    name: str
+    fund_type: str = ""
+    nav: float | None = None
+    nav_date: str | None = None
+    nav_change_pct: float | None = None
+    holdings_report_date: str | None = None
+    holdings_coverage_pct: float | None = None
+    holdings: list[HoldingStock] = Field(default_factory=list)
+    history: list[NetWorthPoint] = Field(default_factory=list)
+
+
+class ImportConfigResponse(BaseModel):
+    """前端查询截图识别鉴权配置（绝不暴露真实密钥）"""
+
+    server_key_configured: bool
+    passcode_required: bool
+    model: str
+    max_files: int
+
+
+class VerifyPasscodeRequest(BaseModel):
+    """解锁口令校验请求"""
+
+    passcode: str = Field(min_length=1, max_length=128)
+
+
+class VerifyPasscodeResponse(BaseModel):
+    """解锁口令校验响应"""
+
+    verified: bool
+
+
+class MatchedFundCandidate(BaseModel):
+    """截图识别基金的代码候选项"""
+
+    code: str
+    name: str
+    fund_type: str = ""
+    nav: float | None = None
+    nav_date: str | None = None
+
+
+class ImportedFundPreview(BaseModel):
+    """单只识别基金的匹配与折算预览结果"""
+
+    raw_name: str
+    matched_code: str | None = None
+    matched_name: str | None = None
+    match_status: Literal["matched", "ambiguous", "unmatched"]
+    nav: float | None = None
+    nav_date: str | None = None
+    holding_amount: float | None = None
+    holding_profit: float | None = None
+    shares: float = 0.0
+    cost_price: float | None = None
+    candidates: list[MatchedFundCandidate] = Field(default_factory=list)
+
+
+class ScreenshotImportResponse(BaseModel):
+    """截图批量识别持仓完整响应"""
+
+    items: list[ImportedFundPreview]
+    extracted_total_amount: float | None = None
+    extracted_total_profit: float | None = None
+    computed_total_amount: float
+    matched_count: int
+    total_count: int
