@@ -9,20 +9,29 @@ function getInitialTheme(): ThemeMode {
   return 'dark';
 }
 
+function applyStatusBarColor(color: string): void {
+  // 部分国产安卓浏览器在 PWA 模式下仅在重建 meta 标签时触发原生状态栏重绘
+  const existing = document.querySelector('meta[name="theme-color"]');
+  if (existing) existing.remove();
+  const next = document.createElement('meta');
+  next.name = 'theme-color';
+  next.content = color;
+  document.head.appendChild(next);
+}
+
 export function useTheme() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
   useEffect(() => {
     const root = document.documentElement;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (theme === 'light') {
       root.classList.remove('dark');
       root.classList.add('light');
-      themeMeta?.setAttribute('content', '#F3F5F9');
+      applyStatusBarColor('#F5F6F8');
     } else {
       root.classList.remove('light');
       root.classList.add('dark');
-      themeMeta?.setAttribute('content', '#020617');
+      applyStatusBarColor('#000000');
     }
     safeSetStorage(STORAGE_KEYS.THEME, theme);
   }, [theme]);

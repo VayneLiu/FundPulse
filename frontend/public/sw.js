@@ -5,7 +5,7 @@
  * 2. 页面导航请求（HTML）采用网络优先（Network-First），保证每次云端发布后自动加载最新版本；
  * 3. 带内容哈希的静态资源（/assets/*、/icons/*）采用缓存优先并后台清理旧版本缓存。
  */
-const CACHE_NAME = 'fundpulse-shell-v1';
+const CACHE_NAME = 'fundpulse-shell-v2';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -59,8 +59,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
-    url.pathname === '/favicon.svg' ||
-    url.pathname === '/manifest.webmanifest'
+    url.pathname === '/favicon.svg'
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {
