@@ -24,6 +24,7 @@ interface SummaryHeaderProps {
   lastUpdatedAt: string | null;
   loading: boolean;
   theme: ThemeMode;
+  showMobileAssetCard?: boolean;
   onToggleTheme: () => void;
   onOpenDailyBrief: () => void;
   onOpenSearch: () => void;
@@ -47,6 +48,7 @@ export function SummaryHeader({
   lastUpdatedAt,
   loading,
   theme,
+  showMobileAssetCard = true,
   onToggleTheme,
   onOpenDailyBrief,
   onOpenSearch,
@@ -58,214 +60,281 @@ export function SummaryHeader({
   const isTrading = meta?.market_status === 'trading';
   const confirmedCount = meta?.confirmed_count ?? 0;
   const totalCount = meta?.total_count ?? 0;
+  const todayLabelShort =
+    meta?.market_status === 'closed' && meta.today_date
+      ? `${meta.today_date.slice(5)} 收益`
+      : '今日盈亏';
 
   return (
-    <header className="space-y-4">
-      {/* 顶栏品牌与实时状态控制条 */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-500/10 text-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.16)]">
-            <Activity className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-lg font-semibold tracking-tight text-slate-50 sm:text-xl">
-                FundPulse
-              </h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isTrading ? 'bg-red-400 animate-pulse-soft' : 'bg-slate-400'
-                  }`}
-                />
-                {meta?.market_label ?? '连接中'}
-              </span>
-            </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} />
-                {badge.label}
-              </span>
-              {totalCount > 0 ? (
-                <span
-                  className="inline-flex items-center gap-1 text-slate-300"
-                  title="晚间基金公司陆续公布当日正式净值后的实时进度"
-                >
-                  <CheckCircle2
-                    className={`h-3.5 w-3.5 ${
-                      confirmedCount === totalCount
-                        ? 'text-sky-400'
-                        : confirmedCount > 0
-                          ? 'text-emerald-400'
-                          : 'text-slate-500'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  {meta?.today_date ? `${meta.today_date.slice(5)} 净值已更新 ` : '净值已更新 '}
-                  <span className="font-mono-num font-semibold text-slate-100">
-                    {confirmedCount}/{totalCount}
-                  </span>{' '}
-                  只
-                </span>
-              ) : null}
-              {lastUpdatedAt ? (
-                <span className="font-mono-num text-slate-500">更新 {lastUpdatedAt}</span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-
-        {/* 右侧操作按钮组 */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenDailyBrief}
-            aria-label="打开今日涨跌复盘与新闻推送"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/12 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:border-red-400/70 hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
-          >
-            <Flame className="h-4 w-4 text-[#EF4444]" aria-hidden="true" />
-            <span>今日复盘</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-sky-500 px-3.5 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            添加基金
-            <kbd className="hidden rounded bg-slate-950/20 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold sm:inline-block">
-              /
-            </kbd>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenScreenshotImport}
-            aria-label="AI 截图识别导入持仓"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm font-medium text-sky-300 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-          >
-            <ImagePlus className="h-4 w-4" aria-hidden="true" />
-            <span>截图导入</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            aria-label="手动刷新行情"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1223] px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-sky-400' : ''}`} />
-            <span className="hidden sm:inline">刷新</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSync}
-            aria-label="跨端同步与备份"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1223] px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-          >
-            <QrCode className="h-4 w-4 text-sky-400" aria-hidden="true" />
-            <span>同步/备份</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? '切换为浅色模式' : '切换为暗黑模式'}
-            title={theme === 'dark' ? '切换为浅色模式' : '切换为暗黑模式'}
-            className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-[#0E1223] p-2 text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4 text-slate-600" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* 三联资产总览大数字卡片 */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {/* 卡片 1：总持仓市值 */}
-        <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <Wallet className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-              估算总持仓市值
-            </span>
-            <span className="font-mono-num text-slate-500">
-              持仓 {summary.holdingCount} 只
+    <header className="space-y-3 md:space-y-4">
+      {/* ==================== 手机端：仅在「持仓」Tab 下展示极简一体资产卡片 ==================== */}
+      {showMobileAssetCard ? (
+        <div className="mobile-surface rounded-2xl border p-4 md:hidden">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>总持仓市值</span>
+            <span className="font-mono-num text-[11px] text-slate-500">
+              {summary.holdingCount} 只持仓
             </span>
           </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-slate-50 sm:text-[26px]">
+
+          <div className="mt-1 font-mono-num text-[30px] font-bold leading-tight tracking-tight text-slate-50">
             {summary.holdingCount > 0 ? formatMoney(summary.totalHoldingValue) : '¥0.00'}
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            数据仅存本地浏览器，支持二维码一键同步至手机
-          </p>
-        </div>
 
-        {/* 卡片 2：今日预估/确认盈亏 */}
-        <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              {summary.totalTodayProfit >= 0 ? (
-                <TrendingUp className="h-3.5 w-3.5 text-[#EF4444]" aria-hidden="true" />
+          <div className="mt-3.5 grid grid-cols-2 gap-3 border-t border-slate-800/60 pt-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span>{todayLabelShort}</span>
+                {summary.todayReturnPct !== null ? (
+                  <span
+                    className={`font-mono-num font-semibold ${trendTextClass(
+                      summary.todayReturnPct,
+                    )}`}
+                  >
+                    {formatPercent(summary.todayReturnPct)}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                className={`mt-0.5 font-mono-num text-[17px] font-bold ${
+                  summary.holdingCount > 0
+                    ? trendTextClass(summary.totalTodayProfit)
+                    : 'text-slate-400'
+                }`}
+              >
+                {summary.holdingCount > 0 ? formatMoney(summary.totalTodayProfit, true) : '--'}
+              </div>
+            </div>
+
+            <div className="border-l border-slate-800/60 pl-3">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span>累计收益</span>
+                {summary.totalReturnPct !== null ? (
+                  <span
+                    className={`font-mono-num font-semibold ${trendTextClass(
+                      summary.totalReturnPct,
+                    )}`}
+                  >
+                    {formatPercent(summary.totalReturnPct)}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                className={`mt-0.5 font-mono-num text-[17px] font-bold ${trendTextClass(
+                  summary.totalProfit,
+                )}`}
+              >
+                {summary.totalProfit !== null ? formatMoney(summary.totalProfit, true) : '--'}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ==================== 桌面端完整专业顶栏 + 三联大数字卡片 ==================== */}
+      <div className="hidden space-y-4 md:block">
+        {/* 顶栏品牌与实时状态控制条 */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-500/10 text-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.16)]">
+              <Activity className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-xl font-semibold tracking-tight text-slate-50">FundPulse</h1>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isTrading ? 'bg-red-400 animate-pulse-soft' : 'bg-slate-400'
+                    }`}
+                  />
+                  {meta?.market_label ?? '连接中'}
+                </span>
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} />
+                  {badge.label}
+                </span>
+                {totalCount > 0 ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-slate-300"
+                    title="晚间基金公司陆续公布当日正式净值后的实时进度"
+                  >
+                    <CheckCircle2
+                      className={`h-3.5 w-3.5 ${
+                        confirmedCount === totalCount
+                          ? 'text-sky-400'
+                          : confirmedCount > 0
+                            ? 'text-emerald-400'
+                            : 'text-slate-500'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {meta?.today_date ? `${meta.today_date.slice(5)} 净值已更新 ` : '净值已更新 '}
+                    <span className="font-mono-num font-semibold text-slate-100">
+                      {confirmedCount}/{totalCount}
+                    </span>{' '}
+                    只
+                  </span>
+                ) : null}
+                {lastUpdatedAt ? (
+                  <span className="font-mono-num text-slate-500">更新 {lastUpdatedAt}</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {/* 右侧操作按钮组 */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenDailyBrief}
+              aria-label="打开今日涨跌复盘与新闻推送"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/12 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:border-red-400/70 hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+            >
+              <Flame className="h-4 w-4 text-[#EF4444]" aria-hidden="true" />
+              <span>今日复盘</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-sky-500 px-3.5 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              添加基金
+              <kbd className="rounded bg-slate-950/20 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold">
+                /
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenScreenshotImport}
+              aria-label="AI 截图识别导入持仓"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm font-medium text-sky-300 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+              <span>截图导入</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              aria-label="手动刷新行情"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1223] px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-sky-400' : ''}`} />
+              <span>刷新</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSync}
+              aria-label="跨端同步与备份"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1223] px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <QrCode className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              <span>同步/备份</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? '切换为浅色模式' : '切换为暗黑模式'}
+              title={theme === 'dark' ? '切换为浅色模式' : '切换为暗黑模式'}
+              className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-[#0E1223] p-2 text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" />
               ) : (
-                <TrendingDown className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+                <Moon className="h-4 w-4 text-slate-600" aria-hidden="true" />
               )}
-              {meta?.market_status === 'closed'
-                ? `最近交易日收益（${meta.today_date.slice(5)}）`
-                : '今日预估 / 确认盈亏'}
-            </span>
-            <span
-              className={`font-mono-num text-xs font-semibold ${trendTextClass(
-                summary.todayReturnPct,
-              )}`}
-            >
-              {formatPercent(summary.todayReturnPct)}
-            </span>
+            </button>
           </div>
-          <div
-            className={`mt-2 font-mono-num text-2xl font-bold tracking-tight sm:text-[26px] ${
-              summary.holdingCount > 0
-                ? trendTextClass(summary.totalTodayProfit)
-                : 'text-slate-400'
-            }`}
-          >
-            {summary.holdingCount > 0 ? formatMoney(summary.totalTodayProfit, true) : '--'}
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            晚间正式净值更新后自动按真实日涨跌幅精准切换
-          </p>
         </div>
 
-        {/* 卡片 3：累计持有收益 */}
-        <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>累计持仓盈亏（已录成本）</span>
-            <span
-              className={`font-mono-num text-xs font-semibold ${trendTextClass(
-                summary.totalReturnPct,
+        {/* 三联资产总览大数字卡片 */}
+        <div className="grid grid-cols-3 gap-3">
+          {/* 卡片 1：总持仓市值 */}
+          <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Wallet className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                估算总持仓市值
+              </span>
+              <span className="font-mono-num text-slate-500">持仓 {summary.holdingCount} 只</span>
+            </div>
+            <div className="mt-2 font-mono-num text-[26px] font-bold tracking-tight text-slate-50">
+              {summary.holdingCount > 0 ? formatMoney(summary.totalHoldingValue) : '¥0.00'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              数据仅存本地浏览器，支持二维码一键同步至手机
+            </p>
+          </div>
+
+          {/* 卡片 2：今日预估/确认盈亏 */}
+          <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                {summary.totalTodayProfit >= 0 ? (
+                  <TrendingUp className="h-3.5 w-3.5 text-[#EF4444]" aria-hidden="true" />
+                ) : (
+                  <TrendingDown className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
+                )}
+                {meta?.market_status === 'closed'
+                  ? `最近交易日收益（${meta.today_date.slice(5)}）`
+                  : '今日预估 / 确认盈亏'}
+              </span>
+              <span
+                className={`font-mono-num text-xs font-semibold ${trendTextClass(
+                  summary.todayReturnPct,
+                )}`}
+              >
+                {formatPercent(summary.todayReturnPct)}
+              </span>
+            </div>
+            <div
+              className={`mt-2 font-mono-num text-[26px] font-bold tracking-tight ${
+                summary.holdingCount > 0
+                  ? trendTextClass(summary.totalTodayProfit)
+                  : 'text-slate-400'
+              }`}
+            >
+              {summary.holdingCount > 0 ? formatMoney(summary.totalTodayProfit, true) : '--'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              晚间正式净值更新后自动按真实日涨跌幅精准切换
+            </p>
+          </div>
+
+          {/* 卡片 3：累计持有收益 */}
+          <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+              <span>累计持仓盈亏（已录成本）</span>
+              <span
+                className={`font-mono-num text-xs font-semibold ${trendTextClass(
+                  summary.totalReturnPct,
+                )}`}
+              >
+                {formatPercent(summary.totalReturnPct)}
+              </span>
+            </div>
+            <div
+              className={`mt-2 font-mono-num text-[26px] font-bold tracking-tight ${trendTextClass(
+                summary.totalProfit,
               )}`}
             >
-              {formatPercent(summary.totalReturnPct)}
-            </span>
+              {summary.totalProfit !== null ? formatMoney(summary.totalProfit, true) : '--'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              {summary.costTrackedCount > 0
+                ? `已统计 ${summary.costTrackedCount} 只录入成本价的持仓基金`
+                : '点击基金右侧编辑按钮录入成本价即可追踪累计收益'}
+            </p>
           </div>
-          <div
-            className={`mt-2 font-mono-num text-2xl font-bold tracking-tight sm:text-[26px] ${trendTextClass(
-              summary.totalProfit,
-            )}`}
-          >
-            {summary.totalProfit !== null ? formatMoney(summary.totalProfit, true) : '--'}
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            {summary.costTrackedCount > 0
-              ? `已统计 ${summary.costTrackedCount} 只录入成本价的持仓基金`
-              : '点击基金右侧编辑按钮录入成本价即可追踪累计收益'}
-          </p>
         </div>
       </div>
     </header>

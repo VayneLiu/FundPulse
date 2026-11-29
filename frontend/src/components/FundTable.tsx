@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDownUp, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowDownUp, ArrowUp, Plus, SlidersHorizontal } from 'lucide-react';
 import type {
   FilterMode,
   FundQuote,
@@ -14,6 +14,8 @@ interface FundTableProps {
   items: WatchlistItem[];
   quotesMap: Map<string, FundQuote>;
   loading: boolean;
+  /** 手机端由底部 Tab 控制的视图过滤：持仓 / 自选 */
+  mobileMode: 'holding' | 'watching';
   onSelect: (code: string) => void;
   onEdit: (item: WatchlistItem) => void;
   onTogglePin: (code: string) => void;
@@ -33,6 +35,7 @@ export function FundTable({
   items,
   quotesMap,
   loading,
+  mobileMode,
   onSelect,
   onEdit,
   onTogglePin,
@@ -47,18 +50,9 @@ export function FundTable({
   const watchingCount = useMemo(() => items.filter((x) => x.shares <= 0).length, [items]);
   const isWatchOnlyView = filterMode === 'watching';
 
-  const displayItems = useMemo(() => {
-    const filtered = items.filter((item) => {
-      if (filterMode === 'holding') return item.shares > 0;
-      if (filterMode === 'watching') return item.shares <= 0;
-      if (filterMode === 'confirmed') return quotesMap.get(item.code)?.source === 'confirmed';
-      return true;
-    });
-
+  const sortItems = (list: WatchlistItem[]) => {
     const factor = sortOrder === 'desc' ? -1 : 1;
-
-    return [...filtered].sort((a, b) => {
-      // 置顶基金始终优先
+    return [...list].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (sortField === 'default') return a.addedAt - b.addedAt;
 
@@ -82,7 +76,28 @@ export function FundTable({
 
       return (getVal(ma) - getVal(mb)) * factor;
     });
+  };
+
+  // 桌面端列表数据
+  const desktopItems = useMemo(() => {
+    const filtered = items.filter((item) => {
+      if (filterMode === 'holding') return item.shares > 0;
+      if (filterMode === 'watching') return item.shares <= 0;
+      if (filterMode === 'confirmed') return quotesMap.get(item.code)?.source === 'confirmed';
+      return true;
+    });
+    return sortItems(filtered);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, quotesMap, sortField, sortOrder, filterMode]);
+
+  // 手机端列表数据（由底部 Tab 精准区分「持仓」与「自选」）
+  const mobileItems = useMemo(() => {
+    const filtered = items.filter((item) =>
+      mobileMode === 'holding' ? item.shares > 0 : item.shares <= 0,
+    );
+    return sortItems(filtered);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, quotesMap, sortField, sortOrder, mobileMode]);
 
   const handleSortClick = (field: SortField) => {
     if (sortField === field) {
@@ -93,17 +108,41 @@ export function FundTable({
     }
   };
 
+  // 手机端表头点击排序：默认 -> 降序 -> 升序 -> 默认
+  const handleMobileHeaderSort = (field: SortField) => {
+    if (sortField !== field) {
+      setSortField(field);
+      setSortOrder('desc');
+    } else if (sortOrder === 'desc') {
+      setSortOrder('asc');
+    } else {
+      setSortField('default');
+      setSortOrder('desc');
+    }
+  };
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return <ArrowDownUp className="h-3 w-3 opacity-40" aria-hidden="true" />;
+    }
+    return sortOrder === 'desc' ? (
+      <ArrowDown className="h-3 w-3 text-sky-400" aria-hidden="true" />
+    ) : (
+      <ArrowUp className="h-3 w-3 text-sky-400" aria-hidden="true" />
+    );
+  };
+
   if (items.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-[#0E1223]/70 px-6 py-16 text-center">
-        <p className="text-base font-medium text-slate-200">自选基金列表为空</p>
-        <p className="mt-1 text-sm text-slate-400">
+      <div className="mobile-surface flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-700 bg-[#0E1223]/70 px-6 py-14 text-center">
+        <p className="text-base font-medium text-slate-200">还没有基金</p>
+        <p className="mt-1 text-xs text-slate-400 sm:text-sm">
           搜索添加任意公募基金代码或名称，即可实时监控涨跌幅与持仓盈亏
         </p>
         <button
           type="button"
           onClick={onOpenSearch}
-          className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-sky-400"
+          className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-sky-400"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           立即添加第一只基金
@@ -114,9 +153,9 @@ export function FundTable({
 
   return (
     <section className="space-y-3">
-      {/* 筛选与排序工具条 */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#0E1223] p-1 self-start">
+      {/* ==================== 桌面端筛选与排序工具条（手机端完全隐藏） ==================== */}
+      <div className="hidden items-center justify-between gap-2 md:flex">
+        <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0E1223] p-1">
           {(
             [
               { id: 'all', label: `全部 (${items.length})` },
@@ -141,7 +180,7 @@ export function FundTable({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="inline-flex items-center gap-1 text-slate-500 mr-1">
+          <span className="mr-1 inline-flex items-center gap-1 text-slate-500">
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             排序
           </span>
@@ -168,7 +207,7 @@ export function FundTable({
         </div>
       </div>
 
-      {/* 桌面端高密度金融行情表（自选关注视图自动切换为精简盯盘表） */}
+      {/* ==================== 桌面端高密度金融行情表 ==================== */}
       <div className="hidden overflow-hidden rounded-xl border border-slate-800 bg-[#0E1223] md:block">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
@@ -196,7 +235,7 @@ export function FundTable({
               )}
             </thead>
             <tbody>
-              {displayItems.map((item) =>
+              {desktopItems.map((item) =>
                 isWatchOnlyView ? (
                   <FundWatchDesktopRow
                     key={item.code}
@@ -219,7 +258,7 @@ export function FundTable({
                   />
                 ),
               )}
-              {displayItems.length === 0 && !loading ? (
+              {desktopItems.length === 0 && !loading ? (
                 <tr>
                   <td colSpan={isWatchOnlyView ? 6 : 8} className="py-12 text-center">
                     {isWatchOnlyView ? (
@@ -247,38 +286,80 @@ export function FundTable({
         </div>
       </div>
 
-      {/* 手机端自适应卡片视图 */}
-      <div className="space-y-2.5 md:hidden">
-        {displayItems.map((item) => (
-          <FundMobileCard
-            key={item.code}
-            item={item}
-            quote={quotesMap.get(item.code)}
-            onSelect={onSelect}
-            onEdit={onEdit}
-            onTogglePin={onTogglePin}
-            onRemove={onRemove}
-          />
-        ))}
-        {displayItems.length === 0 && !loading ? (
-          <div className="rounded-xl border border-slate-800 bg-[#0E1223] px-4 py-10 text-center">
-            {isWatchOnlyView ? (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-400">
-                  暂无未持有的自选观察基金，点击下方搜索添加即可实时盯盘
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenSearch}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  添加自选观察基金
-                </button>
+      {/* ==================== 手机端极简原生列表（0 按钮 + 表头点击排序） ==================== */}
+      <div className="md:hidden">
+        {mobileItems.length > 0 ? (
+          <div className="mobile-surface overflow-hidden rounded-2xl border">
+            {/* 单行极简可排序表头 */}
+            <div className="flex items-center justify-between border-b border-slate-800/60 px-4 py-2.5 text-[11px] font-medium text-slate-400">
+              <span>{mobileMode === 'holding' ? '持仓基金' : '自选基金'}</span>
+
+              <div className="flex items-center gap-4">
+                {mobileMode === 'holding' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleMobileHeaderSort('change_pct')}
+                      className={`inline-flex cursor-pointer items-center gap-0.5 transition-colors ${
+                        sortField === 'change_pct' ? 'text-sky-400' : 'hover:text-slate-200'
+                      }`}
+                    >
+                      涨跌幅
+                      {renderSortIcon('change_pct')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMobileHeaderSort('today_profit')}
+                      className={`inline-flex cursor-pointer items-center gap-0.5 transition-colors ${
+                        sortField === 'today_profit' ? 'text-sky-400' : 'hover:text-slate-200'
+                      }`}
+                    >
+                      今日盈亏
+                      {renderSortIcon('today_profit')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleMobileHeaderSort('change_pct')}
+                    className={`inline-flex cursor-pointer items-center gap-0.5 transition-colors ${
+                      sortField === 'change_pct' ? 'text-sky-400' : 'hover:text-slate-200'
+                    }`}
+                  >
+                    涨跌幅
+                    {renderSortIcon('change_pct')}
+                  </button>
+                )}
               </div>
-            ) : (
-              <span className="text-sm text-slate-500">当前筛选条件下暂无匹配基金</span>
-            )}
+            </div>
+
+            {/* 纯净 0 按钮列表体 */}
+            <div className="mobile-divider divide-y">
+              {mobileItems.map((item) => (
+                <FundMobileCard
+                  key={item.code}
+                  item={item}
+                  quote={quotesMap.get(item.code)}
+                  onSelect={onSelect}
+                />
+              ))}
+            </div>
+          </div>
+        ) : !loading ? (
+          <div className="mobile-surface rounded-2xl border px-5 py-12 text-center">
+            <p className="text-xs text-slate-400">
+              {mobileMode === 'holding'
+                ? '还没有持仓基金，点击右上角「+」添加或通过「···」AI 截图导入'
+                : '还没有未持有的自选观察基金，点击右上角「+」添加即可实时盯盘'}
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              {mobileMode === 'holding' ? '添加持仓基金' : '添加自选基金'}
+            </button>
           </div>
         ) : null}
       </div>

@@ -32,6 +32,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 隐藏移动端横向滚动条，保持单行筛选栏干净清爽 */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes pulse-soft {
   0%, 100% {
     opacity: 1;
@@ -152,7 +161,9 @@ html.light .hover\:bg-slate-900\/50:hover {
 
 /* 边框与分割线 */
 html.light .border-slate-800,
+html.light .border-slate-800\/90,
 html.light .border-slate-800\/80,
+html.light .border-slate-800\/70,
 html.light .border-slate-800\/60,
 html.light .border-slate-700,
 html.light .border-slate-700\/80,
@@ -162,7 +173,12 @@ html.light .border-slate-700\/70 {
 
 html.light .divide-slate-800\/70 > :not(:last-child),
 html.light .divide-slate-800\/60 > :not(:last-child) {
-  border-color: #e2e8f0 !important;
+  border-color: #f1f5f9 !important;
+}
+
+html.light .active\:bg-slate-800\/45:active,
+html.light .active\:bg-slate-800\/70:active {
+  background-color: #f1f5f9 !important;
 }
 
 /* 主文本与次级文本高对比度反转 */
@@ -228,6 +244,53 @@ html.light .text-red-400 {
 html.light .text-\[\#22C55E\],
 html.light .text-\[\#4ADE80\] {
   color: #15803d !important;
+}
+
+/* ==================== 移动端极致去噪质感（纯黑暗黑 / 柔和浅灰浅色） ==================== */
+@media (max-width: 767px) {
+  body {
+    background-color: #000000;
+    background-image: none;
+  }
+
+  .mobile-surface {
+    background-color: #12141c !important;
+    border-color: rgba(255, 255, 255, 0.06) !important;
+    box-shadow: none !important;
+  }
+
+  .mobile-divider > :not(:last-child) {
+    border-color: rgba(255, 255, 255, 0.06) !important;
+  }
+
+  html.light body {
+    background-color: #f5f6f8 !important;
+    background-image: none !important;
+  }
+
+  html.light .mobile-surface {
+    background-color: #ffffff !important;
+    border-color: rgba(15, 23, 42, 0.05) !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+  }
+
+  html.light .mobile-divider > :not(:last-child) {
+    border-color: #f1f5f9 !important;
+  }
+
+  .mobile-tabbar {
+    background-color: rgba(12, 14, 20, 0.9);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  html.light .mobile-tabbar {
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    border-color: rgba(15, 23, 42, 0.07) !important;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Toast 通知在浅色模式下保持清晰对比 */

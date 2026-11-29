@@ -357,16 +357,38 @@ export const FundWatchDesktopRow = memo(function FundWatchDesktopRow({
   );
 });
 
+interface FundMobileCardProps {
+  item: WatchlistItem;
+  quote: FundQuote | undefined;
+  onSelect: (code: string) => void;
+}
+
+function renderMobileSourceTag(quote: FundQuote | undefined) {
+  if (!quote) {
+    return <span className="text-[11px] text-slate-500">加载中</span>;
+  }
+  const map: Record<QuoteSource, { label: string; cls: string }> = {
+    confirmed: { label: '已更新', cls: 'text-sky-400' },
+    official: { label: '估值中', cls: 'text-indigo-300' },
+    holdings_estimate: { label: '重仓估', cls: 'text-amber-300' },
+    nav_only: {
+      label: quote.nav_date ? `${quote.nav_date.slice(5)}净值` : '净值',
+      cls: 'text-slate-500',
+    },
+  };
+  const meta = map[quote.source];
+  return <span className={`text-[11px] ${meta.cls}`}>{meta.label}</span>;
+}
+
+/** 手机端极简原生基金行（0 按钮、左名右数、完整基金名称、轻点进全屏详情） */
 export const FundMobileCard = memo(function FundMobileCard({
   item,
   quote,
   onSelect,
-  onEdit,
-  onTogglePin,
-  onRemove,
-}: FundRowProps) {
+}: FundMobileCardProps) {
   const m = computeFundMetrics(item, quote);
   const name = quote?.name ?? item.nameHint ?? item.code;
+  const isHolding = item.shares > 0;
 
   return (
     <div
@@ -379,105 +401,49 @@ export const FundMobileCard = memo(function FundMobileCard({
           onSelect(item.code);
         }
       }}
-      className="cursor-pointer rounded-xl border border-slate-800 bg-[#0E1223] p-4 transition-colors active:bg-slate-800/60"
+      className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 transition-colors active:bg-slate-800/45"
     >
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            {item.pinned ? <Pin className="h-3.5 w-3.5 shrink-0 text-sky-400" /> : null}
-            <h3 className="truncate text-sm font-semibold text-slate-100">{name}</h3>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <span className="font-mono-num text-xs text-slate-400">{item.code}</span>
-            {renderSourceBadge(quote)}
-          </div>
+      {/* 左侧：宽敞基金名称 + 极轻代码与市值/状态 */}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          {item.pinned ? (
+            <Pin className="h-3 w-3 shrink-0 text-sky-400" aria-hidden="true" />
+          ) : null}
+          <h3 className="truncate text-[14.5px] font-medium leading-snug text-slate-100">
+            {name}
+          </h3>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          <Sparkline data={quote?.sparkline} width={68} height={26} />
-          <span
-            className={`rounded-lg border px-2 py-1 font-mono-num text-sm font-bold ${trendBadgeClass(
-              m.displayChangePct,
-            )}`}
-          >
-            {formatPercent(m.displayChangePct)}
-          </span>
+        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+          <span className="font-mono-num text-slate-500">{item.code}</span>
+          {isHolding ? (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono-num text-slate-400">{formatMoney(m.holdingValue)}</span>
+            </>
+          ) : (
+            <>
+              <span className="text-slate-600">·</span>
+              {renderMobileSourceTag(quote)}
+            </>
+          )}
         </div>
       </div>
 
-      {item.shares > 0 ? (
-        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-800/80 pt-3 text-xs">
-          <div>
-            <div className="text-slate-500">当前市值</div>
-            <div className="mt-0.5 font-mono-num font-medium text-slate-200">
-              {formatMoney(m.holdingValue)}
-            </div>
-          </div>
-          <div>
-            <div className="text-slate-500">今日盈亏</div>
-            <div className={`mt-0.5 font-mono-num font-semibold ${trendTextClass(m.todayProfit)}`}>
-              {formatMoney(m.todayProfit, true)}
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-slate-500">累计收益</div>
-            <div className={`mt-0.5 font-mono-num font-medium ${trendTextClass(m.totalProfit)}`}>
-              {m.totalProfit !== null ? formatMoney(m.totalProfit, true) : '--'}
-            </div>
-          </div>
+      {/* 右侧：醒目红绿涨跌幅 + 今日盈亏（或自选页最新净值） */}
+      <div className="shrink-0 text-right">
+        <div
+          className={`font-mono-num text-[15.5px] font-semibold leading-snug ${trendTextClass(
+            m.displayChangePct,
+          )}`}
+        >
+          {formatPercent(m.displayChangePct)}
         </div>
-      ) : (
-        <div className="mt-3 flex items-center justify-between border-t border-slate-800/80 pt-2.5 text-xs text-slate-400">
-          <span className="inline-flex items-center gap-1 text-sky-300">
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            自选观察（未持有）
-          </span>
-          <span className="font-mono-num text-slate-400">
-            昨净 {formatNav(quote?.nav ?? null)} ({quote?.nav_date?.slice(5) ?? '--'})
-          </span>
-        </div>
-      )}
-
-      <div className="mt-3 flex items-center justify-between border-t border-slate-800/60 pt-2.5 text-xs text-slate-400">
-        <span className="font-mono-num">
-          净值 {formatNav(m.displayNav)}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePin(item.code);
-            }}
-            className={`cursor-pointer rounded px-2 py-1 ${
-              item.pinned ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-800/80 text-slate-400'
-            }`}
-          >
-            {item.pinned ? '已置顶' : '置顶'}
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit(item);
-            }}
-            className={`cursor-pointer rounded px-2 py-1 ${
-              item.shares > 0
-                ? 'bg-slate-800/80 text-slate-200'
-                : 'bg-sky-500/15 text-sky-300'
-            }`}
-          >
-            {item.shares > 0 ? '持仓' : '+ 建仓'}
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove(item.code);
-            }}
-            className="cursor-pointer rounded bg-slate-800/80 px-2 py-1 text-red-400"
-          >
-            删除
-          </button>
+        <div
+          className={`mt-1 font-mono-num text-[11.5px] ${
+            isHolding ? trendTextClass(m.todayProfit) : 'text-slate-400'
+          }`}
+        >
+          {isHolding ? formatMoney(m.todayProfit, true) : `净值 ${formatNav(m.displayNav)}`}
         </div>
       </div>
     </div>
