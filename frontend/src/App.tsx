@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { DailyBriefDrawer } from './components/DailyBriefDrawer';
 import { FundDetailDrawer } from './components/FundDetailDrawer';
 import { FundEditModal } from './components/FundEditModal';
 import { FundSearchModal } from './components/FundSearchModal';
@@ -38,6 +39,7 @@ export function App() {
   );
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [dailyBriefOpen, setDailyBriefOpen] = useState(false);
   const [screenshotImportOpen, setScreenshotImportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
@@ -56,14 +58,21 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === '/' && !searchOpen && !screenshotImportOpen && !editingItem && !syncOpen) {
+      if (
+        e.key === '/' &&
+        !searchOpen &&
+        !dailyBriefOpen &&
+        !screenshotImportOpen &&
+        !editingItem &&
+        !syncOpen
+      ) {
         e.preventDefault();
         setSearchOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, screenshotImportOpen, editingItem, syncOpen]);
+  }, [searchOpen, dailyBriefOpen, screenshotImportOpen, editingItem, syncOpen]);
 
   const handleAddFromSearch = useCallback(
     (fund: FundSearchItem) => {
@@ -101,6 +110,7 @@ export function App() {
         loading={loading}
         theme={theme}
         onToggleTheme={toggleTheme}
+        onOpenDailyBrief={() => setDailyBriefOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenScreenshotImport={() => setScreenshotImportOpen(true)}
         onOpenSync={() => setSyncOpen(true)}
@@ -168,6 +178,13 @@ export function App() {
         quote={selectedCode ? quotesMap.get(selectedCode) : undefined}
         theme={theme}
         onClose={() => setSelectedCode(null)}
+      />
+
+      <DailyBriefDrawer
+        open={dailyBriefOpen}
+        codes={codes}
+        onClose={() => setDailyBriefOpen(false)}
+        onSelectFund={(code) => setSelectedCode(code)}
       />
 
       <SyncModal

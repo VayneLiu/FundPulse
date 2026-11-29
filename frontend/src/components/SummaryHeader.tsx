@@ -1,6 +1,7 @@
 import {
   Activity,
   CheckCircle2,
+  Flame,
   ImagePlus,
   Moon,
   Plus,
@@ -24,6 +25,7 @@ interface SummaryHeaderProps {
   loading: boolean;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onOpenDailyBrief: () => void;
   onOpenSearch: () => void;
   onOpenScreenshotImport: () => void;
   onOpenSync: () => void;
@@ -46,6 +48,7 @@ export function SummaryHeader({
   loading,
   theme,
   onToggleTheme,
+  onOpenDailyBrief,
   onOpenSearch,
   onOpenScreenshotImport,
   onOpenSync,
@@ -114,6 +117,16 @@ export function SummaryHeader({
 
         {/* 右侧操作按钮组 */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenDailyBrief}
+            aria-label="打开今日涨跌复盘与新闻推送"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/12 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:border-red-400/70 hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+          >
+            <Flame className="h-4 w-4 text-[#EF4444]" aria-hidden="true" />
+            <span>今日复盘</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenSearch}

@@ -109,7 +109,8 @@ html.light .bg-slate-900\/80,
 html.light .bg-slate-900\/75,
 html.light .bg-slate-900\/70,
 html.light .bg-slate-900\/60,
-html.light .bg-slate-900\/50 {
+html.light .bg-slate-900\/50,
+html.light .bg-slate-900\/40 {
   background-color: #f8fafc !important;
 }
 

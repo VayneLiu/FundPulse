@@ -19,6 +19,11 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from backend.app.config import settings
 from backend.app.schemas import (
+    AiAnalysisSummary,
+    DailyBriefAiRequest,
+    DailyBriefResponse,
+    FundAiAnalysisRequest,
+    FundAttributionResponse,
     FundDetail,
     FundSearchResponse,
     ImportConfigResponse,
@@ -36,6 +41,12 @@ from backend.app.services.fund_provider import (
     sanitize_codes,
 )
 from backend.app.services.market_clock import get_market_status
+from backend.app.services.news_analysis import (
+    analyze_fund,
+    build_daily_brief,
+    generate_daily_brief_ai_summary,
+    generate_fund_ai_summary,
+)
 from backend.app.services.screenshot_importer import (
     check_rate_limit,
     import_from_screenshots,
@@ -193,6 +204,131 @@ async def get_stock_kline(
     if result is None:
         raise HTTPException(status_code=422, detail="无效的股票代码格式")
     return result
+
+
+@router.get("/daily-brief")
+async def get_daily_brief(
+    request: Request,
+    provider: FundProviderDep,
+    codes: Annotated[str, Query(min_length=6, description="英文逗号分隔的 6 位基金代码")],
+) -> DailyBriefResponse:
+    """获取今日全自选基金涨跌复盘归因榜与相关财经新闻推送"""
+    code_list = sanitize_codes(codes)
+    if not code_list:
+        raise HTTPException(status_code=422, detail="请至少提供一个有效的 6 位基金代码")
+    return await build_daily_brief(
+        provider=provider,
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        codes=code_list,
+    )
+
+
+@router.post("/daily-brief/ai-summary")
+async def post_daily_brief_ai_summary(
+    request: Request,
+    provider: FundProviderDep,
+    body: DailyBriefAiRequest,
+    x_gemini_api_key: Annotated[str | None, Header(alias="X-Gemini-Api-Key")] = None,
+    x_import_passcode: Annotated[str | None, Header(alias="X-Import-Passcode")] = None,
+) -> AiAnalysisSummary:
+    """结合今日全组合涨跌与当日相关新闻，生成 AI 组合复盘深度点评"""
+    code_list = sanitize_codes(",".join(body.codes))
+    if not code_list:
+        raise HTTPException(status_code=422, detail="请至少提供一个有效的 6 位基金代码")
+
+    effective_key, auth_err = resolve_gemini_api_key(
+        user_api_key=x_gemini_api_key,
+        passcode=body.passcode or x_import_passcode,
+    )
+    if auth_err or not effective_key:
+        status_code = 401 if "口令" in (auth_err or "") else 400
+        raise HTTPException(status_code=status_code, detail=auth_err)
+
+    if not check_rate_limit():
+        raise HTTPException(status_code=429, detail="AI 分析请求过于频繁，请 1 分钟后再试")
+
+    brief = await build_daily_brief(
+        provider=provider,
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        codes=code_list,
+    )
+    try:
+        return await generate_daily_brief_ai_summary(
+            brief=brief,
+            cache=request.app.state.cache,
+            api_key=effective_key,
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "API_KEY_INVALID" in msg or "403" in msg or "401" in msg:
+            raise HTTPException(
+                status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
+            ) from exc
+        raise HTTPException(status_code=502, detail=f"AI 组合复盘生成失败：{msg[:160]}") from exc
+
+
+@router.get("/{code}/analysis")
+async def get_fund_analysis(
+    request: Request,
+    provider: FundProviderDep,
+    code: Annotated[str, Path(pattern=r"^\d{6}$", description="6 位基金代码")],
+) -> FundAttributionResponse:
+    """获取单只基金的当日涨跌归因拆解与相关实时新闻"""
+    if not FUND_CODE_RE.match(code):
+        raise HTTPException(status_code=422, detail="基金代码必须为 6 位数字")
+    return await analyze_fund(
+        provider=provider,
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        code=code,
+    )
+
+
+@router.post("/{code}/ai-analysis")
+async def post_fund_ai_analysis(
+    request: Request,
+    provider: FundProviderDep,
+    code: Annotated[str, Path(pattern=r"^\d{6}$", description="6 位基金代码")],
+    body: FundAiAnalysisRequest | None = None,
+    x_gemini_api_key: Annotated[str | None, Header(alias="X-Gemini-Api-Key")] = None,
+    x_import_passcode: Annotated[str | None, Header(alias="X-Import-Passcode")] = None,
+) -> AiAnalysisSummary:
+    """结合单只基金重仓归因与当日相关新闻，调用 Gemini 生成深度涨跌点评"""
+    if not FUND_CODE_RE.match(code):
+        raise HTTPException(status_code=422, detail="基金代码必须为 6 位数字")
+
+    effective_key, auth_err = resolve_gemini_api_key(
+        user_api_key=x_gemini_api_key,
+        passcode=(body.passcode if body else None) or x_import_passcode,
+    )
+    if auth_err or not effective_key:
+        status_code = 401 if "口令" in (auth_err or "") else 400
+        raise HTTPException(status_code=status_code, detail=auth_err)
+
+    if not check_rate_limit():
+        raise HTTPException(status_code=429, detail="AI 分析请求过于频繁，请 1 分钟后再试")
+
+    analysis = await analyze_fund(
+        provider=provider,
+        client=request.app.state.http_client,
+        cache=request.app.state.cache,
+        code=code,
+    )
+    try:
+        return await generate_fund_ai_summary(
+            analysis=analysis,
+            cache=request.app.state.cache,
+            api_key=effective_key,
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "API_KEY_INVALID" in msg or "403" in msg or "401" in msg:
+            raise HTTPException(
+                status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
+            ) from exc
+        raise HTTPException(status_code=502, detail=f"AI 涨跌解读生成失败：{msg[:160]}") from exc
 
 
 @router.get("/{code}/detail")

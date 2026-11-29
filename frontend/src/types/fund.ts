@@ -197,3 +197,85 @@ export interface ScreenshotImportResponse {
   matched_count: number;
   total_count: number;
 }
+
+export type NewsChannel = 'eastmoney_news' | 'eastmoney_724' | 'sina_724';
+
+export interface StockAttributionItem {
+  code: string;
+  secid: string;
+  market: StockMarket;
+  name: string;
+  weight_pct: number;
+  price: number | null;
+  change_pct: number | null;
+  contribution_pct: number | null;
+  role: 'driver' | 'drag' | 'flat';
+}
+
+export interface RelatedNewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  source: string;
+  published_at: string;
+  url: string;
+  is_today: boolean;
+  matched_tags: string[];
+  channel: NewsChannel;
+}
+
+export interface AiAnalysisSummary {
+  headline: string;
+  key_drivers: string[];
+  news_impact: string;
+  watch_points: string[];
+  model: string;
+  generated_at: string;
+}
+
+export interface FundAttributionResponse {
+  code: string;
+  name: string;
+  fund_type: string;
+  today_date: string;
+  change_pct: number | null;
+  change_label: string;
+  theme_tags: string[];
+  auto_summary: string;
+  holdings_coverage_pct: number | null;
+  holdings_report_date: string | null;
+  top_drivers: StockAttributionItem[];
+  top_drags: StockAttributionItem[];
+  news: RelatedNewsItem[];
+  ai_summary: AiAnalysisSummary | null;
+}
+
+export interface DailyBriefFundItem {
+  code: string;
+  name: string;
+  fund_type: string;
+  change_pct: number | null;
+  change_label: string;
+  theme_tags: string[];
+  auto_reason: string;
+  lead_stock_name: string | null;
+  lead_stock_change_pct: number | null;
+  related_news_count: number;
+}
+
+export interface DailyBriefResponse {
+  today_date: string;
+  market_status: MarketStatus;
+  market_label: string;
+  server_time: string;
+  up_count: number;
+  down_count: number;
+  flat_count: number;
+  avg_change_pct: number | null;
+  top_gainers: DailyBriefFundItem[];
+  top_losers: DailyBriefFundItem[];
+  all_funds: DailyBriefFundItem[];
+  theme_news: RelatedNewsItem[];
+  market_flash: RelatedNewsItem[];
+  ai_summary: AiAnalysisSummary | null;
+}

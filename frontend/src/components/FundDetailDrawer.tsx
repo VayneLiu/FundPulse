@@ -12,6 +12,7 @@ import {
 import type { ThemeMode } from '../hooks/useTheme';
 import type { FundDetail, FundQuote, HoldingStock, StockMarket } from '../types/fund';
 import { formatNav, formatPercent, trendTextClass } from '../utils/calc';
+import { FundAttributionPanel } from './FundAttributionPanel';
 import { StockKlineModal } from './StockKlineModal';
 
 interface FundDetailDrawerProps {
@@ -240,6 +241,13 @@ export function FundDetailDrawer({ code, quote, theme, onClose }: FundDetailDraw
                   </div>
                 )}
               </section>
+
+              {/* 今日涨跌归因与相关实时新闻 */}
+              <FundAttributionPanel
+                code={code}
+                holdings={detail?.holdings ?? []}
+                onSelectStock={setSelectedStock}
+              />
 
               {/* 前十大重仓股与三市场实时表现 */}
               <section className="rounded-xl border border-slate-800 bg-[#0E1223] p-4">
