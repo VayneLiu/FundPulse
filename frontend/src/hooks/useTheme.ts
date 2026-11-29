@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { syncNativeSystemBars } from '../utils/nativeBridge';
 import { STORAGE_KEYS, safeGetStorage, safeSetStorage } from '../utils/storage';
 
 export type ThemeMode = 'dark' | 'light';
@@ -33,6 +34,7 @@ export function useTheme() {
       root.classList.add('dark');
       applyStatusBarColor('#000000');
     }
+    syncNativeSystemBars(theme);
     safeSetStorage(STORAGE_KEYS.THEME, theme);
   }, [theme]);
 

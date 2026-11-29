@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FundPulse</string>
+    <string name="title_activity_main">FundPulse</string>
+    <string name="package_name">com.fundpulse.app</string>
+    <string name="custom_url_scheme">com.fundpulse.app</string>
+</resources>

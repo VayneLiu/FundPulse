@@ -79,8 +79,13 @@
 }
 
 /* ==================== 浅色金融看板主题（WCAG 高对比度校准） ==================== */
+html.dark {
+  color-scheme: dark;
+}
+
 html.light {
   color-scheme: light;
+  background-color: #ffffff;
 }
 
 html.light body {

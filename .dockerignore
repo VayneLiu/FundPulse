@@ -1,7 +1,9 @@
 .git
+.github
 .gitignore
 .env
 .env.*
+.local_data
 my-funds-import.json
 .venv
 __pycache__
@@ -10,6 +12,7 @@ __pycache__
 .ruff_cache
 .agents
 design-system
+frontend/android
 frontend/node_modules
 frontend/dist
 backend/tests

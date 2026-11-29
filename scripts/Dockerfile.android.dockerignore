@@ -1,0 +1,10 @@
+# 仅向 Android Docker 构建上下文传输原生工程与 Capacitor 插件，秒级传输
+*
+!android
+!android/**
+android/build
+android/app/build
+android/.gradle
+!node_modules
+!node_modules/@capacitor
+!node_modules/@capacitor/**

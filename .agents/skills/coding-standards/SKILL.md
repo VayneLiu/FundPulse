@@ -89,6 +89,7 @@ description: FundPulse 项目编码规范（FastAPI 后端 + React/TypeScript �
    - 组件默认按暗黑主题写 Tailwind 类名。
    - 新用到的背景、边框、文字颜色类名，如果浅色主题下看不清，必须在 `index.css` 的 `html.light` 区块补充对应覆盖。
    - 新组件完成后需要在浅色和暗黑两种主题下各看一遍。
+   - PWA 适配：`manifest.webmanifest` 的 `theme_color` / `background_color` 应与移动端主用主题底色保持一致；切换主题时需通过移除并重建 `<meta name="theme-color">` 触发安卓浏览器状态栏重绘。
 7. **响应式**：
    - 以 `md`（768px）为手机 / 电脑分界；手机端专属结构用 `md:hidden`，电脑端专属结构用 `hidden md:block`。
    - 手机端遵循“极简原生”风格：列表行不放操作按钮，次要操作收进详情页或右上角菜单；底部有固定导航时内容区要留出底部空间。

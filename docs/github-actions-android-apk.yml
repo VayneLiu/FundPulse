@@ -1,0 +1,74 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/android/**'
+      - 'frontend/capacitor.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/src/utils/nativeBridge.ts'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: 构建 FundPulse 安卓 APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 配置 Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 安装前端依赖并同步 Capacitor Android 资源
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: 使用 Gradle 构建可直接安装的 Android APK
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: 重命名 APK 产物
+        run: |
+          cp frontend/android/app/build/outputs/apk/debug/app-debug.apk FundPulse.apk
+          ls -lh FundPulse.apk
+
+      - name: 上传构建产物 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FundPulse-Android-APK
+          path: FundPulse.apk
+          retention-days: 30
+
+      - name: 发布或更新 GitHub Release (android-latest) 供手机直链下载
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest FundPulse.apk --clobber
+          else
+            gh release create android-latest FundPulse.apk \
+              --title "FundPulse 安卓安装包（最新版）" \
+              --notes "基于 Capacitor 7 原生封装，直连云端服务（后续网页更新自动同步，无需重装 APK）；已针对 Android 15 / 小米 HyperOS 4 深度适配浅色/暗黑双主题顶部状态栏与底部手势导航栏。"
+          fi
