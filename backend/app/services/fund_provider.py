@@ -242,6 +242,8 @@ class FundProvider:
         self._cache = cache
         # 限制对东方财富/天天基金的并发连接数，避免 15+ 只自选同时请求触发风控或超时
         self._sem = asyncio.Semaphore(6)
+        # 记录搜索接口已知的基金类型映射，补齐详情与行情快照的 fund_type
+        self._known_types: dict[str, str] = {}
 
     async def search_funds(self, query: str) -> list[FundSearchItem]:
         """模糊搜索公募基金（代码 / 名称 / 拼音）"""
@@ -278,11 +280,14 @@ class FundProvider:
                         nav = round(float(raw_nav), 4)
                     except (TypeError, ValueError):
                         nav = None
+                ftype = str(base_info.get("FTYPE") or "")
+                if ftype:
+                    self._known_types[code] = ftype
                 items.append(
                     FundSearchItem(
                         code=code,
                         name=str(row.get("NAME") or code),
-                        fund_type=str(base_info.get("FTYPE") or ""),
+                        fund_type=ftype,
                         pinyin=str(row.get("JP") or ""),
                         nav=nav,
                         nav_date=base_info.get("FSRQ") or None,
@@ -290,7 +295,12 @@ class FundProvider:
                 )
             return items[:20]
 
-        return await self._cache.get_or_load(cache_key, settings.search_cache_ttl, _load)
+        return await self._cache.get_or_load(
+            cache_key,
+            settings.search_cache_ttl,
+            _load,
+            should_cache=lambda items: len(items) > 0,
+        )
 
     async def _fetch_valuation_last(self, codes: list[str]) -> dict[str, dict[str, object]]:
         """主备域名自动切换请求新版批量估值接口（自动分片，每片最多 10 只）"""
@@ -352,12 +362,13 @@ class FundProvider:
         code: str,
         fallback_stock_codes: list[str],
     ) -> tuple[str | None, list[RawHolding]]:
-        """按需拉取并缓存单只基金前十大重仓股与权重"""
+        """按需拉取并缓存单只基金前十大重仓股与权重（区分纯债空持仓与网络失败）"""
         cache_key = f"jjcc:{code}"
 
-        async def _load() -> tuple[str | None, list[RawHolding]]:
+        async def _load() -> tuple[str | None, list[RawHolding], bool]:
             report_date: str | None = None
             holdings: list[RawHolding] = []
+            upstream_ok = False
             try:
                 async with self._sem:
                     resp = await self._client.get(
@@ -366,6 +377,7 @@ class FundProvider:
                         headers=COMMON_HEADERS,
                     )
                 if resp.is_success:
+                    upstream_ok = True
                     report_date, holdings = parse_jjcc_holdings(
                         resp.content.decode("utf-8-sig", errors="replace")
                     )
@@ -383,9 +395,15 @@ class FundProvider:
                     )
                     for sc in fallback_stock_codes[:10]
                 ]
-            return report_date, holdings
+            return report_date, holdings, upstream_ok
 
-        return await self._cache.get_or_load(cache_key, settings.detail_cache_ttl, _load)
+        r_date, h_list, _ok = await self._cache.get_or_load(
+            cache_key,
+            settings.detail_cache_ttl,
+            _load,
+            should_cache=lambda res: res[2] or len(res[1]) > 0,
+        )
+        return r_date, h_list
 
     async def _get_fund_meta(self, code: str, *, include_holdings: bool = True) -> RawFundMeta:
         """组合 pingzhongdata 与按需重仓股元数据"""
@@ -490,6 +508,7 @@ class FundProvider:
                 meta = meta_map.get(code)
 
                 name = str(val.get("SHORTNAME") or (meta.name if meta else code))
+                fund_type = self._known_types.get(code, "")
                 raw_nav = val.get("NAV")
                 nav = (
                     round(float(raw_nav), 4)
@@ -512,6 +531,7 @@ class FundProvider:
                         FundQuote(
                             code=code,
                             name=name,
+                            fund_type=fund_type,
                             nav=nav,
                             nav_date=nav_date,
                             nav_change_pct=nav_change_pct,
@@ -532,6 +552,7 @@ class FundProvider:
                         FundQuote(
                             code=code,
                             name=name,
+                            fund_type=fund_type,
                             nav=nav,
                             nav_date=nav_date,
                             nav_change_pct=nav_change_pct,
@@ -560,6 +581,7 @@ class FundProvider:
                         FundQuote(
                             code=code,
                             name=name,
+                            fund_type=fund_type,
                             nav=nav,
                             nav_date=nav_date,
                             nav_change_pct=nav_change_pct,
@@ -588,6 +610,7 @@ class FundProvider:
                             FundQuote(
                                 code=code,
                                 name=name,
+                                fund_type=fund_type,
                                 nav=nav,
                                 nav_date=nav_date,
                                 nav_change_pct=nav_change_pct,
@@ -607,6 +630,7 @@ class FundProvider:
                     FundQuote(
                         code=code,
                         name=name,
+                        fund_type=fund_type,
                         nav=nav,
                         nav_date=nav_date,
                         nav_change_pct=nav_change_pct,
@@ -673,6 +697,7 @@ class FundProvider:
         return FundDetail(
             code=meta.code,
             name=meta.name,
+            fund_type=self._known_types.get(code, ""),
             nav=meta.latest_nav,
             nav_date=meta.latest_nav_date,
             nav_change_pct=meta.latest_nav_change_pct,

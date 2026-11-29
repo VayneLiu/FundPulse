@@ -26,9 +26,15 @@ fi
 if [[ -n "${IMPORT_PASSCODE:-}" ]]; then
   ENV_PAIRS+=("IMPORT_PASSCODE=${IMPORT_PASSCODE}")
 fi
+if [[ -n "${INVITE_PASSCODE:-}" ]]; then
+  ENV_PAIRS+=("INVITE_PASSCODE=${INVITE_PASSCODE}")
+fi
+if [[ -n "${AUTH_SECRET_KEY:-}" ]]; then
+  ENV_PAIRS+=("AUTH_SECRET_KEY=${AUTH_SECRET_KEY}")
+fi
 if [[ ${#ENV_PAIRS[@]} -gt 0 ]]; then
   ENV_JOINED="$(IFS=,; echo "${ENV_PAIRS[*]}")"
-  ENV_ARGS=(--set-env-vars "${ENV_JOINED}")
+  ENV_ARGS=(--update-env-vars "${ENV_JOINED}")
 fi
 
 echo "==> 目标项目: ${PROJECT_ID}"

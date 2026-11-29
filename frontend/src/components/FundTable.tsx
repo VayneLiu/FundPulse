@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ArrowDown, ArrowDownUp, ArrowUp, Plus, SlidersHorizontal } from 'lucide-react';
 import type {
   FilterMode,
@@ -7,17 +7,20 @@ import type {
   SortOrder,
   WatchlistItem,
 } from '../types/fund';
+import type { AipPlan } from '../types/portfolio';
 import { computeFundMetrics } from '../utils/calc';
 import { FundDesktopRow, FundMobileCard, FundWatchDesktopRow } from './FundRow';
+import type { TradeModalTab } from './TradeAndAipModal';
 
 interface FundTableProps {
   items: WatchlistItem[];
   quotesMap: Map<string, FundQuote>;
+  aipMap: Map<string, AipPlan>;
   loading: boolean;
   /** 手机端由底部 Tab 控制的视图过滤：持仓 / 自选 */
   mobileMode: 'holding' | 'watching';
   onSelect: (code: string) => void;
-  onEdit: (item: WatchlistItem) => void;
+  onOpenTrade: (code: string, tab: TradeModalTab) => void;
   onTogglePin: (code: string) => void;
   onRemove: (code: string) => void;
   onOpenSearch: () => void;
@@ -34,10 +37,11 @@ const SORT_OPTIONS: { value: SortField; label: string }[] = [
 export function FundTable({
   items,
   quotesMap,
+  aipMap,
   loading,
   mobileMode,
   onSelect,
-  onEdit,
+  onOpenTrade,
   onTogglePin,
   onRemove,
   onOpenSearch,
@@ -50,33 +54,36 @@ export function FundTable({
   const watchingCount = useMemo(() => items.filter((x) => x.shares <= 0).length, [items]);
   const isWatchOnlyView = filterMode === 'watching';
 
-  const sortItems = (list: WatchlistItem[]) => {
-    const factor = sortOrder === 'desc' ? -1 : 1;
-    return [...list].sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sortField === 'default') return a.addedAt - b.addedAt;
+  const sortItems = useCallback(
+    (list: WatchlistItem[]) => {
+      const factor = sortOrder === 'desc' ? -1 : 1;
+      return [...list].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (sortField === 'default') return a.addedAt - b.addedAt;
 
-      const ma = computeFundMetrics(a, quotesMap.get(a.code));
-      const mb = computeFundMetrics(b, quotesMap.get(b.code));
+        const ma = computeFundMetrics(a, quotesMap.get(a.code));
+        const mb = computeFundMetrics(b, quotesMap.get(b.code));
 
-      const getVal = (m: ReturnType<typeof computeFundMetrics>) => {
-        switch (sortField) {
-          case 'change_pct':
-            return m.displayChangePct ?? -9999;
-          case 'today_profit':
-            return m.todayProfit ?? -999999999;
-          case 'holding_value':
-            return m.holdingValue;
-          case 'total_profit':
-            return m.totalProfit ?? -999999999;
-          default:
-            return 0;
-        }
-      };
+        const getVal = (m: ReturnType<typeof computeFundMetrics>) => {
+          switch (sortField) {
+            case 'change_pct':
+              return m.displayChangePct ?? -9999;
+            case 'today_profit':
+              return m.todayProfit ?? -999999999;
+            case 'holding_value':
+              return m.holdingValue;
+            case 'total_profit':
+              return m.totalProfit ?? -999999999;
+            default:
+              return 0;
+          }
+        };
 
-      return (getVal(ma) - getVal(mb)) * factor;
-    });
-  };
+        return (getVal(ma) - getVal(mb)) * factor;
+      });
+    },
+    [quotesMap, sortField, sortOrder],
+  );
 
   // 桌面端列表数据
   const desktopItems = useMemo(() => {
@@ -87,8 +94,7 @@ export function FundTable({
       return true;
     });
     return sortItems(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, quotesMap, sortField, sortOrder, filterMode]);
+  }, [items, quotesMap, filterMode, sortItems]);
 
   // 手机端列表数据（由底部 Tab 精准区分「持仓」与「自选」）
   const mobileItems = useMemo(() => {
@@ -96,8 +102,7 @@ export function FundTable({
       mobileMode === 'holding' ? item.shares > 0 : item.shares <= 0,
     );
     return sortItems(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, quotesMap, sortField, sortOrder, mobileMode]);
+  }, [items, mobileMode, sortItems]);
 
   const handleSortClick = (field: SortField) => {
     if (sortField === field) {
@@ -241,8 +246,9 @@ export function FundTable({
                     key={item.code}
                     item={item}
                     quote={quotesMap.get(item.code)}
+                    aipPlan={aipMap.get(item.code)}
                     onSelect={onSelect}
-                    onEdit={onEdit}
+                    onOpenTrade={onOpenTrade}
                     onTogglePin={onTogglePin}
                     onRemove={onRemove}
                   />
@@ -251,8 +257,9 @@ export function FundTable({
                     key={item.code}
                     item={item}
                     quote={quotesMap.get(item.code)}
+                    aipPlan={aipMap.get(item.code)}
                     onSelect={onSelect}
-                    onEdit={onEdit}
+                    onOpenTrade={onOpenTrade}
                     onTogglePin={onTogglePin}
                     onRemove={onRemove}
                   />
@@ -340,6 +347,7 @@ export function FundTable({
                   key={item.code}
                   item={item}
                   quote={quotesMap.get(item.code)}
+                  aipPlan={aipMap.get(item.code)}
                   onSelect={onSelect}
                 />
               ))}
@@ -349,8 +357,8 @@ export function FundTable({
           <div className="mobile-surface rounded-2xl border px-5 py-12 text-center">
             <p className="text-xs text-slate-400">
               {mobileMode === 'holding'
-                ? '还没有持仓基金，点击右上角「+」添加或通过「···」AI 截图导入'
-                : '还没有未持有的自选观察基金，点击右上角「+」添加即可实时盯盘'}
+                ? '还没有持仓基金，点击下方按钮或通过右上角「···」AI 截图导入'
+                : '还没有未持有的自选观察基金，点击下方按钮添加即可实时盯盘'}
             </p>
             <button
               type="button"

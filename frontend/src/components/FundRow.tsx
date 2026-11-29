@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import {
+  CalendarClock,
   CheckCircle2,
   Clock,
   Eye,
@@ -11,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { FundQuote, QuoteSource, WatchlistItem } from '../types/fund';
+import type { AipPlan } from '../types/portfolio';
+import type { TradeModalTab } from './TradeAndAipModal';
 import {
   computeFundMetrics,
   formatMoney,
@@ -24,10 +27,17 @@ import { Sparkline } from './Sparkline';
 interface FundRowProps {
   item: WatchlistItem;
   quote: FundQuote | undefined;
+  aipPlan?: AipPlan;
   onSelect: (code: string) => void;
-  onEdit: (item: WatchlistItem) => void;
+  onOpenTrade: (code: string, tab: TradeModalTab) => void;
   onTogglePin: (code: string) => void;
   onRemove: (code: string) => void;
+}
+
+function formatAipShort(plan: AipPlan | undefined): string | null {
+  if (!plan || !plan.enabled) return null;
+  const unit = plan.frequency === 'daily' ? '日' : plan.frequency === 'weekly' ? '周' : '月';
+  return `定投 ¥${plan.amount}/${unit}`;
 }
 
 function renderSourceBadge(quote: FundQuote | undefined) {
@@ -84,13 +94,15 @@ function renderSourceBadge(quote: FundQuote | undefined) {
 export const FundDesktopRow = memo(function FundDesktopRow({
   item,
   quote,
+  aipPlan,
   onSelect,
-  onEdit,
+  onOpenTrade,
   onTogglePin,
   onRemove,
 }: FundRowProps) {
   const m = computeFundMetrics(item, quote);
   const name = quote?.name ?? item.nameHint ?? item.code;
+  const aipBadge = formatAipShort(aipPlan);
 
   return (
     <tr
@@ -122,6 +134,12 @@ export const FundDesktopRow = memo(function FundDesktopRow({
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <span className="font-mono-num text-xs text-slate-400">{item.code}</span>
               {renderSourceBadge(quote)}
+              {aipBadge ? (
+                <span className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono-num text-[11px] font-medium text-sky-300">
+                  <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                  {aipBadge}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -171,12 +189,12 @@ export const FundDesktopRow = memo(function FundDesktopRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onEdit(item);
+              onOpenTrade(item.code, 'buy');
             }}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-sky-500/50 hover:text-sky-300"
           >
             <Eye className="h-3 w-3 text-sky-400" aria-hidden="true" />
-            自选 · 建仓
+            自选 · 加仓/定投
           </button>
         )}
       </td>
@@ -216,13 +234,27 @@ export const FundDesktopRow = memo(function FundDesktopRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onEdit(item);
+              onOpenTrade(item.code, 'buy');
             }}
-            aria-label={`编辑 ${name} 持仓`}
-            title="编辑持仓份额与成本"
+            aria-label={`加减仓或定投 ${name}`}
+            title="加仓 / 卖出 / 自动定投 / 校准"
             className="cursor-pointer rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-700/70 hover:text-sky-300"
           >
             <Pencil className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTrade(item.code, 'aip');
+            }}
+            aria-label={`设置 ${name} 自动定投`}
+            title="设置自动定投计划"
+            className={`cursor-pointer rounded-md p-1.5 transition-colors hover:bg-slate-700/70 ${
+              aipPlan?.enabled ? 'text-sky-400' : 'text-slate-400 hover:text-sky-300'
+            }`}
+          >
+            <CalendarClock className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -245,13 +277,15 @@ export const FundDesktopRow = memo(function FundDesktopRow({
 export const FundWatchDesktopRow = memo(function FundWatchDesktopRow({
   item,
   quote,
+  aipPlan,
   onSelect,
-  onEdit,
+  onOpenTrade,
   onTogglePin,
   onRemove,
 }: FundRowProps) {
   const m = computeFundMetrics(item, quote);
   const name = quote?.name ?? item.nameHint ?? item.code;
+  const aipBadge = formatAipShort(aipPlan);
 
   return (
     <tr
@@ -283,6 +317,12 @@ export const FundWatchDesktopRow = memo(function FundWatchDesktopRow({
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <span className="font-mono-num text-xs text-slate-400">{item.code}</span>
               {renderSourceBadge(quote)}
+              {aipBadge ? (
+                <span className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono-num text-[11px] font-medium text-sky-300">
+                  <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                  {aipBadge}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -332,12 +372,12 @@ export const FundWatchDesktopRow = memo(function FundWatchDesktopRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onEdit(item);
+              onOpenTrade(item.code, 'buy');
             }}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20"
           >
             <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            建仓
+            建仓/定投
           </button>
           <button
             type="button"
@@ -360,6 +400,7 @@ export const FundWatchDesktopRow = memo(function FundWatchDesktopRow({
 interface FundMobileCardProps {
   item: WatchlistItem;
   quote: FundQuote | undefined;
+  aipPlan?: AipPlan;
   onSelect: (code: string) => void;
 }
 
@@ -384,11 +425,13 @@ function renderMobileSourceTag(quote: FundQuote | undefined) {
 export const FundMobileCard = memo(function FundMobileCard({
   item,
   quote,
+  aipPlan,
   onSelect,
 }: FundMobileCardProps) {
   const m = computeFundMetrics(item, quote);
   const name = quote?.name ?? item.nameHint ?? item.code;
   const isHolding = item.shares > 0;
+  const hasActiveAip = Boolean(aipPlan?.enabled);
 
   return (
     <div
@@ -426,6 +469,12 @@ export const FundMobileCard = memo(function FundMobileCard({
               {renderMobileSourceTag(quote)}
             </>
           )}
+          {hasActiveAip ? (
+            <>
+              <span className="text-slate-600">·</span>
+              <span className="text-sky-400">定投</span>
+            </>
+          ) : null}
         </div>
       </div>
 

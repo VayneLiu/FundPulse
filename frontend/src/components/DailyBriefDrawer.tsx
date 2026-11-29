@@ -16,6 +16,7 @@ import type {
   DailyBriefResponse,
 } from '../types/fund';
 import { formatPercent, trendTextClass } from '../utils/calc';
+import { authFetch } from '../utils/apiClient';
 import { AiSummaryCard } from './AiSummaryCard';
 import { NewsListSection } from './NewsListSection';
 
@@ -159,11 +160,15 @@ export function DailyBriefContent({
       if (userApiKey) headers['X-Gemini-Api-Key'] = userApiKey;
       if (passcode) headers['X-Import-Passcode'] = passcode;
 
-      const resp = await fetch('/api/funds/daily-brief/ai-summary', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ codes, passcode: passcode || null }),
-      });
+      const resp = await authFetch(
+        '/api/funds/daily-brief/ai-summary',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ codes, passcode: passcode || null }),
+        },
+        { triggerLogoutOn401: false },
+      );
       if (!resp.ok) {
         const body = (await resp.json().catch(() => null)) as { detail?: string } | null;
         throw new Error(body?.detail || `AI 组合复盘生成失败 (${resp.status})`);
@@ -176,7 +181,7 @@ export function DailyBriefContent({
   if (codes.length === 0) {
     return (
       <div className="mobile-surface rounded-2xl border border-slate-800 bg-[#0E1223] p-10 text-center text-xs text-slate-400 sm:text-sm">
-        当前还没有自选或持仓基金，请先点击右上角「+」添加基金后再查看今日复盘。
+        当前还没有自选或持仓基金，请先在右上角「···」菜单中添加基金后再查看今日复盘。
       </div>
     );
   }

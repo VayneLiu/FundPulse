@@ -19,6 +19,13 @@ import type {
   WatchlistItem,
 } from '../types/fund';
 import { formatMoney, formatNav } from '../utils/calc';
+import { authFetch } from '../utils/apiClient';
+import {
+  STORAGE_KEYS,
+  safeGetStorage,
+  safeRemoveStorage,
+  safeSetStorage,
+} from '../utils/storage';
 
 interface ScreenshotImportModalProps {
   open: boolean;
@@ -40,9 +47,6 @@ interface PreviewFile {
   url: string;
 }
 
-const PASSCODE_STORAGE_KEY = 'fundpulse:import_passcode';
-const USER_KEY_STORAGE_KEY = 'fundpulse:user_gemini_key';
-
 export function ScreenshotImportModal({
   open,
   onClose,
@@ -53,13 +57,13 @@ export function ScreenshotImportModal({
 
   const [files, setFiles] = useState<PreviewFile[]>([]);
   const [passcode, setPasscode] = useState(
-    () => window.localStorage.getItem(PASSCODE_STORAGE_KEY) ?? '',
+    () => safeGetStorage(STORAGE_KEYS.IMPORT_PASSCODE) ?? '',
   );
   const [passcodeUnlocked, setPasscodeUnlocked] = useState(false);
   const [verifyingPasscode, setVerifyingPasscode] = useState(false);
 
   const [userApiKey, setUserApiKey] = useState(
-    () => window.localStorage.getItem(USER_KEY_STORAGE_KEY) ?? '',
+    () => safeGetStorage(STORAGE_KEYS.USER_GEMINI_KEY) ?? '',
   );
   const [useCustomKey, setUseCustomKey] = useState(false);
 
@@ -79,7 +83,7 @@ export function ScreenshotImportModal({
     setConfigLoading(true);
     setError(null);
 
-    fetch('/api/funds/import-config')
+    authFetch('/api/funds/import-config', {}, { triggerLogoutOn401: false })
       .then((r) => (r.ok ? r.json() : null))
       .then(async (data: ImportConfigResponse | null) => {
         if (cancelled || !data) return;
@@ -95,7 +99,7 @@ export function ScreenshotImportModal({
           return;
         }
         // 服务端开启了口令门禁：若本地有缓存口令则静默校验一次，否则保持锁定状态
-        const saved = window.localStorage.getItem(PASSCODE_STORAGE_KEY)?.trim() ?? '';
+        const saved = safeGetStorage(STORAGE_KEYS.IMPORT_PASSCODE)?.trim() ?? '';
         if (!saved) {
           setPasscodeUnlocked(false);
           return;
@@ -111,7 +115,7 @@ export function ScreenshotImportModal({
               setPasscode(saved);
               setPasscodeUnlocked(true);
             } else {
-              window.localStorage.removeItem(PASSCODE_STORAGE_KEY);
+              safeRemoveStorage(STORAGE_KEYS.IMPORT_PASSCODE);
               setPasscode('');
               setPasscodeUnlocked(false);
             }
@@ -219,7 +223,7 @@ export function ScreenshotImportModal({
         const errBody = (await resp.json().catch(() => null)) as { detail?: string } | null;
         throw new Error(errBody?.detail || '密码不正确，请重新输入');
       }
-      window.localStorage.setItem(PASSCODE_STORAGE_KEY, trimmed);
+      safeSetStorage(STORAGE_KEYS.IMPORT_PASSCODE, trimmed);
       setPasscodeUnlocked(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : '密码校验失败');
@@ -229,7 +233,7 @@ export function ScreenshotImportModal({
   };
 
   const handleRelock = () => {
-    window.localStorage.removeItem(PASSCODE_STORAGE_KEY);
+    safeRemoveStorage(STORAGE_KEYS.IMPORT_PASSCODE);
     setPasscode('');
     setPasscodeUnlocked(false);
     clearFiles();
@@ -253,7 +257,7 @@ export function ScreenshotImportModal({
     }
 
     if (useCustomKey && userApiKey.trim()) {
-      window.localStorage.setItem(USER_KEY_STORAGE_KEY, userApiKey.trim());
+      safeSetStorage(STORAGE_KEYS.USER_GEMINI_KEY, userApiKey.trim());
     }
 
     setRecognizing(true);
@@ -273,17 +277,21 @@ export function ScreenshotImportModal({
         headers['X-Gemini-Api-Key'] = userApiKey.trim();
       }
 
-      const resp = await fetch('/api/funds/import-screenshot', {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
+      const resp = await authFetch(
+        '/api/funds/import-screenshot',
+        {
+          method: 'POST',
+          headers,
+          body: formData,
+        },
+        { triggerLogoutOn401: false },
+      );
 
       if (!resp.ok) {
         const errBody = (await resp.json().catch(() => null)) as { detail?: string } | null;
         if (resp.status === 401 && !useCustomKey && config?.passcode_required) {
           setPasscodeUnlocked(false);
-          window.localStorage.removeItem(PASSCODE_STORAGE_KEY);
+          safeRemoveStorage(STORAGE_KEYS.IMPORT_PASSCODE);
         }
         throw new Error(errBody?.detail || `识别请求失败 (${resp.status})`);
       }

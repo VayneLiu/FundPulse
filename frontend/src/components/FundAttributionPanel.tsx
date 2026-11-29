@@ -14,6 +14,7 @@ import type {
   StockAttributionItem,
 } from '../types/fund';
 import { formatPercent, trendTextClass } from '../utils/calc';
+import { authFetch } from '../utils/apiClient';
 import { AiSummaryCard } from './AiSummaryCard';
 import { NewsListSection } from './NewsListSection';
 
@@ -74,11 +75,15 @@ export function FundAttributionPanel({
       if (userApiKey) headers['X-Gemini-Api-Key'] = userApiKey;
       if (passcode) headers['X-Import-Passcode'] = passcode;
 
-      const resp = await fetch(`/api/funds/${code}/ai-analysis`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ passcode: passcode || null }),
-      });
+      const resp = await authFetch(
+        `/api/funds/${code}/ai-analysis`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ passcode: passcode || null }),
+        },
+        { triggerLogoutOn401: false },
+      );
       if (!resp.ok) {
         const body = (await resp.json().catch(() => null)) as { detail?: string } | null;
         throw new Error(body?.detail || `AI 解读请求失败 (${resp.status})`);

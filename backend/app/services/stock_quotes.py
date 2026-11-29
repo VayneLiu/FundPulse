@@ -39,6 +39,9 @@ KLINE_HEADERS = {
     "Referer": "https://quote.eastmoney.com/",
 }
 
+# 统一限制股票行情/分时/K线对上游的并发连接数
+_STOCK_SEMAPHORE = asyncio.Semaphore(6)
+
 
 @dataclass(slots=True)
 class StockQuote:
@@ -264,19 +267,20 @@ async def fetch_stock_kline(
     async def _load() -> StockKlineResponse:
         # 1. 主通道：东方财富 K 线（原生统一支持 A/HK/US）
         try:
-            resp = await client.get(
-                EASTMONEY_KLINE_URL,
-                params={
-                    "secid": norm_secid,
-                    "fields1": "f1,f2,f3,f4",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f59",
-                    "klt": EASTMONEY_KLINE_KLT[period],
-                    "fqt": "1",
-                    "end": "20500101",
-                    "lmt": str(safe_limit),
-                },
-                headers=KLINE_HEADERS,
-            )
+            async with _STOCK_SEMAPHORE:
+                resp = await client.get(
+                    EASTMONEY_KLINE_URL,
+                    params={
+                        "secid": norm_secid,
+                        "fields1": "f1,f2,f3,f4",
+                        "fields2": "f51,f52,f53,f54,f55,f56,f59",
+                        "klt": EASTMONEY_KLINE_KLT[period],
+                        "fqt": "1",
+                        "end": "20500101",
+                        "lmt": str(safe_limit),
+                    },
+                    headers=KLINE_HEADERS,
+                )
             resp.raise_for_status()
             em_name, bars = parse_eastmoney_klines(resp.json())
             if bars:
@@ -296,11 +300,12 @@ async def fetch_stock_kline(
         t_code = secid_to_tencent_kline_code(norm_secid)
         if t_code:
             try:
-                resp = await client.get(
-                    TENCENT_KLINE_URL,
-                    params={"param": f"{t_code},{period},,,{safe_limit},qfq"},
-                    headers={"Referer": "https://gu.qq.com/"},
-                )
+                async with _STOCK_SEMAPHORE:
+                    resp = await client.get(
+                        TENCENT_KLINE_URL,
+                        params={"param": f"{t_code},{period},,,{safe_limit},qfq"},
+                        headers={"Referer": "https://gu.qq.com/"},
+                    )
                 resp.raise_for_status()
                 qq_name, bars = parse_tencent_klines(resp.json(), t_code, period)
                 if bars:
@@ -616,16 +621,17 @@ async def fetch_stock_intraday(
         str, float, Literal["eastmoney", "tencent"], list[StockIntradayPoint]
     ]:
         try:
-            resp = await client.get(
-                EASTMONEY_TRENDS_URL,
-                params={
-                    "secid": norm_secid,
-                    "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
-                    "ndays": "1",
-                },
-                headers=KLINE_HEADERS,
-            )
+            async with _STOCK_SEMAPHORE:
+                resp = await client.get(
+                    EASTMONEY_TRENDS_URL,
+                    params={
+                        "secid": norm_secid,
+                        "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
+                        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+                        "ndays": "1",
+                    },
+                    headers=KLINE_HEADERS,
+                )
             resp.raise_for_status()
             em_name, pre_close, pts = parse_eastmoney_trends(resp.json(), market)
             if pts:
@@ -636,11 +642,12 @@ async def fetch_stock_intraday(
         t_code = secid_to_tencent_kline_code(norm_secid)
         if t_code:
             try:
-                resp = await client.get(
-                    TENCENT_MINUTE_URL,
-                    params={"code": t_code},
-                    headers={"Referer": "https://gu.qq.com/"},
-                )
+                async with _STOCK_SEMAPHORE:
+                    resp = await client.get(
+                        TENCENT_MINUTE_URL,
+                        params={"code": t_code},
+                        headers={"Referer": "https://gu.qq.com/"},
+                    )
                 resp.raise_for_status()
                 qq_name, pre_close, pts = parse_tencent_minute(resp.json(), t_code)
                 if pts:
@@ -658,17 +665,18 @@ async def fetch_stock_intraday(
                 note="美股交易所未公开盘中主力/散户拆单资金流向数据",
             )
         try:
-            resp = await client.get(
-                EASTMONEY_STOCK_SNAPSHOT_URL,
-                params={
-                    "secid": norm_secid,
-                    "fields": (
-                        "f57,f58,f60,f135,f136,f137,f138,f139,f140,"
-                        "f141,f142,f143,f144,f145,f146,f147,f148,f149"
-                    ),
-                },
-                headers=KLINE_HEADERS,
-            )
+            async with _STOCK_SEMAPHORE:
+                resp = await client.get(
+                    EASTMONEY_STOCK_SNAPSHOT_URL,
+                    params={
+                        "secid": norm_secid,
+                        "fields": (
+                            "f57,f58,f60,f135,f136,f137,f138,f139,f140,"
+                            "f141,f142,f143,f144,f145,f146,f147,f148,f149"
+                        ),
+                    },
+                    headers=KLINE_HEADERS,
+                )
             resp.raise_for_status()
             summary = parse_eastmoney_flow_snapshot(resp.json(), market)
             if not summary.available and not summary.note:
@@ -690,17 +698,18 @@ async def fetch_stock_intraday(
         if market != "A":
             return []
         try:
-            resp = await client.get(
-                EASTMONEY_FFLOW_KLINE_URL,
-                params={
-                    "secid": norm_secid,
-                    "lmt": "0",
-                    "klt": "1",
-                    "fields1": "f1,f2,f3,f7",
-                    "fields2": "f51,f52,f53,f54,f55,f56",
-                },
-                headers=KLINE_HEADERS,
-            )
+            async with _STOCK_SEMAPHORE:
+                resp = await client.get(
+                    EASTMONEY_FFLOW_KLINE_URL,
+                    params={
+                        "secid": norm_secid,
+                        "lmt": "0",
+                        "klt": "1",
+                        "fields1": "f1,f2,f3,f7",
+                        "fields2": "f51,f52,f53,f54,f55,f56",
+                    },
+                    headers=KLINE_HEADERS,
+                )
             resp.raise_for_status()
             return parse_eastmoney_flow_series(resp.json())
         except (httpx.HTTPError, OSError, ValueError):
@@ -826,7 +835,8 @@ async def fetch_stock_quotes(
             chunk = missing_tencent_codes[idx : idx + 50]
             url = TENCENT_QUOTE_URL.format(codes=",".join(chunk))
             try:
-                resp = await client.get(url, headers={"Referer": "https://gu.qq.com/"})
+                async with _STOCK_SEMAPHORE:
+                    resp = await client.get(url, headers={"Referer": "https://gu.qq.com/"})
                 resp.raise_for_status()
                 decoded = resp.content.decode("gbk", errors="replace")
                 parsed = parse_tencent_quotes(decoded)

@@ -654,14 +654,20 @@ export function StockKlineModal({
               开 <strong className="text-slate-100">{formatPrice(currentBar.open, stock.market)}</strong>
             </span>
             <span>
-              高 <strong className="text-[#EF4444]">{formatPrice(currentBar.high, stock.market)}</strong>
+              高{' '}
+              <strong className={trendTextClass(1)}>
+                {formatPrice(currentBar.high, stock.market)}
+              </strong>
             </span>
             <span>
-              低 <strong className="text-[#22C55E]">{formatPrice(currentBar.low, stock.market)}</strong>
+              低{' '}
+              <strong className={trendTextClass(-1)}>
+                {formatPrice(currentBar.low, stock.market)}
+              </strong>
             </span>
             <span>
               收{' '}
-              <strong className={currentBar.close >= currentBar.open ? 'text-[#EF4444]' : 'text-[#22C55E]'}>
+              <strong className={trendTextClass(currentBar.close >= currentBar.open ? 1 : -1)}>
                 {formatPrice(currentBar.close, stock.market)}
               </strong>
             </span>

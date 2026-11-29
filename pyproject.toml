@@ -5,6 +5,7 @@ description = "公募基金实时涨跌幅监控与个人持仓盈亏看板"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.128.0",
+    "google-cloud-firestore>=2.19.0",
     "google-genai>=1.0.0",
     "httpx>=0.28.0",
     "pydantic-settings>=2.7.0",

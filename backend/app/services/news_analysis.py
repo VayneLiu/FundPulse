@@ -1,9 +1,6 @@
 import asyncio
 import hashlib
-import json
 import re
-import urllib.parse
-from datetime import datetime, timedelta
 
 import httpx
 from google import genai
@@ -27,20 +24,28 @@ from backend.app.services.fund_provider import FundProvider
 from backend.app.services.market_clock import (
     get_market_label,
     get_market_status,
+    is_intraday_session_active,
+    latest_expected_nav_date,
     now_shanghai,
 )
+from backend.app.services.news_fetcher import (
+    fetch_eastmoney_keyword_news,
+    fetch_market_flash_news,
+    match_flash_for_fund,
+    merge_and_dedupe_news,
+)
 
-EASTMONEY_SEARCH_URL = "https://search-api-web.eastmoney.com/search/jsonp"
-EASTMONEY_724_URL = "https://np-weblist.eastmoney.com/comm/web/getFastNewsList"
-SINA_724_URL = "https://zhibo.sina.com.cn/api/zhibo/feed"
-
-NEWS_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Referer": "https://so.eastmoney.com/",
-}
+# 保留向后兼容导出，方便已有测试直接引用
+__all__ = [
+    "analyze_fund",
+    "build_daily_brief",
+    "compute_stock_attributions",
+    "extract_fund_themes",
+    "fetch_eastmoney_keyword_news",
+    "fetch_market_flash_news",
+    "generate_daily_brief_ai_summary",
+    "generate_fund_ai_summary",
+]
 
 # 基金主题词识别规则：(匹配关键词列表, 标准化主题标签, 新闻搜索关键词)
 THEME_RULES: list[tuple[tuple[str, ...], str, str]] = [
@@ -97,13 +102,6 @@ STOCK_NEWS_ALIAS: dict[str, str] = {
     "00981": "中芯国际",
 }
 
-TAG_CLEAN_RE = re.compile(r"<[^>]+>")
-SPACE_RE = re.compile(r"\s+")
-PUNCT_RE = re.compile(r"[^\u4e00-\u9fa5a-zA-Z0-9]")
-
-# 控制并发拉取，防止全组合复盘瞬间打爆上游财经接口
-_NEWS_SEMAPHORE = asyncio.Semaphore(5)
-
 
 class _GeminiAiPayload(BaseModel):
     """Gemini 结构化输出的涨跌归因点评模型"""
@@ -122,60 +120,13 @@ class _GeminiAiPayload(BaseModel):
     )
 
 
-def _clean_text(raw: str | None) -> str:
-    """清理 HTML 标签与多余空白"""
-    if not raw:
-        return ""
-    text = TAG_CLEAN_RE.sub("", raw)
-    return SPACE_RE.sub(" ", text).strip()
-
-
-def _normalize_url(url: str | None) -> str:
-    """统一升级为 https 链接"""
-    if not url:
-        return ""
-    u = url.strip()
-    if u.startswith("http://"):
-        return "https://" + u[len("http://") :]
-    return u
-
-
-def _title_fingerprint(title: str) -> str:
-    """生成标题去重指纹（去标点取前 22 字符）"""
-    return PUNCT_RE.sub("", title.lower())[:22]
-
-
-def _make_news_id(seed: str) -> str:
-    return hashlib.md5(seed.encode("utf-8")).hexdigest()[:12]
-
-
-def _parse_news_datetime(dt_str: str) -> datetime | None:
-    """解析上游常见时间字符串"""
-    raw = dt_str.strip()
-    if not raw:
-        return None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(raw[:19], fmt)
-        except ValueError:
-            continue
-    return None
-
-
-def _is_recent_news(published_at: str, today_str: str, max_days: int = 5) -> bool:
-    """过滤过于陈旧的新闻，仅保留近几日有效催化资讯"""
-    dt = _parse_news_datetime(published_at)
-    if dt is None:
-        return True
-    today_dt = _parse_news_datetime(today_str)
-    if today_dt is None:
-        return True
-    return dt.date() >= (today_dt.date() - timedelta(days=max_days))
-
-
-def extract_fund_themes(fund_name: str, fund_type: str = "") -> tuple[list[str], list[str]]:
+def extract_fund_themes(
+    fund_name: str,
+    fund_type: str = "",
+    holdings_coverage_pct: float | None = None,
+) -> tuple[list[str], list[str]]:
     """
-    从基金名称与类型中提取标准化主题标签与对应新闻搜索关键词。
+    从基金名称、类型与重仓股票占比中提取标准化主题标签与对应新闻搜索关键词。
     返回: (展示用 theme_tags, 搜索用 search_keywords)
     """
     combined = f"{fund_name} {fund_type}".upper()
@@ -191,9 +142,14 @@ def extract_fund_themes(fund_name: str, fund_type: str = "") -> tuple[list[str],
         if len(tags) >= 3:
             break
 
-    # 若未命中预设行业词，按基金类型兜底
+    # 若名称未命中预设行业词，结合基金类型与持仓占比兜底判定
     if not tags:
-        if "债" in fund_type or "固收" in fund_name:
+        is_low_equity = (
+            holdings_coverage_pct is not None
+            and holdings_coverage_pct < 5.0
+            and not any(k in combined for k in ("QDII", "ETF", "联接", "指数", "股票"))
+        )
+        if "债" in fund_type or "固收" in fund_name or is_low_equity:
             tags.append("债市固收")
             keywords.append("债市")
         elif "QDII" in combined:
@@ -214,7 +170,6 @@ def _resolve_stock_search_keyword(stock: HoldingStock) -> str:
     alias = STOCK_NEWS_ALIAS.get(stock.code.upper())
     if alias:
         return alias
-    # 去掉中文股票名内部空格及常见港股/美股冗余后缀（如“五 粮 液”“阿里巴巴-W”）
     name = re.sub(r"\s+", "", stock.name.strip())
     name = re.sub(r"[-－](?:W|SW|S|B)$", "", name, flags=re.IGNORECASE)
     name = re.sub(r"(?:股份|控股|集团|有限)$", "", name)
@@ -222,7 +177,9 @@ def _resolve_stock_search_keyword(stock: HoldingStock) -> str:
 
 
 def _extract_quote_change(
-    quote: FundQuote | None, detail: FundDetail | None, today_str: str = ""
+    quote: FundQuote | None,
+    detail: FundDetail | None,
+    today_str: str = "",
 ) -> tuple[float | None, str]:
     """根据四态数据源确定展示涨跌幅与来源标签"""
     if quote is not None:
@@ -247,12 +204,23 @@ def _extract_quote_change(
 
 def compute_stock_attributions(
     holdings: list[HoldingStock],
+    *,
+    normalize_for_estimate: bool = False,
 ) -> tuple[list[StockAttributionItem], list[StockAttributionItem]]:
     """
-    基于前十大重仓股权重与当日涨跌幅计算净值贡献点数：
-    contribution_pct = weight_pct * change_pct / 100
-    返回: (领涨拉动 Top 5, 领跌拖累 Top 5)
+    基于前十大重仓股权重与当日涨跌幅计算净值贡献点数（与 calculate_holdings_estimate 口径对齐）：
+    - 默认（或合计仓位 < 30% 的固收+基金）：按真实账面权重计算 `weight_pct * change_pct / 100`
+    - 当 `normalize_for_estimate=True` 且重仓合计占比 >= 30%（重仓加权估算态）：
+      按有效匹配权重 `matched_weight` 归一化计算，确保个股贡献之和等于重仓估算涨跌幅。
     """
+    total_coverage = sum(h.weight_pct for h in holdings)
+    matched_weight = sum(h.weight_pct for h in holdings if h.change_pct is not None)
+    denom = (
+        matched_weight
+        if (normalize_for_estimate and total_coverage >= 30.0 and matched_weight > 0)
+        else 100.0
+    )
+
     drivers: list[StockAttributionItem] = []
     drags: list[StockAttributionItem] = []
 
@@ -260,7 +228,7 @@ def compute_stock_attributions(
         contrib: float | None = None
         role: str = "flat"
         if h.change_pct is not None:
-            contrib = round((h.weight_pct * h.change_pct) / 100.0, 3)
+            contrib = round((h.weight_pct * h.change_pct) / denom, 3)
             if contrib > 0.0005 or (contrib == 0 and h.change_pct > 0):
                 role = "driver"
             elif contrib < -0.0005 or (contrib == 0 and h.change_pct < 0):
@@ -292,261 +260,22 @@ def compute_stock_attributions(
     return drivers[:5], drags[:5]
 
 
-async def fetch_eastmoney_keyword_news(
-    client: httpx.AsyncClient,
-    cache: AsyncTTLCache,
-    keyword: str,
-    today_str: str,
-    limit: int = 6,
-) -> list[RelatedNewsItem]:
-    """按关键词从东方财富新闻搜索接口获取高相关实时财经资讯"""
-    kw = keyword.strip()
-    if not kw:
-        return []
-
-    cache_key = f"news:em_kw:{kw}:{today_str}"
-
-    async def _load() -> list[RelatedNewsItem]:
-        param_obj = {
-            "uid": "",
-            "keyword": kw,
-            "type": ["cmsArticleWebOld"],
-            "client": "web",
-            "clientType": "web",
-            "clientVersion": "curr",
-            "param": {
-                "cmsArticleWebOld": {
-                    "searchScope": "title",
-                    "sort": "default",
-                    "pageIndex": 1,
-                    "pageSize": max(limit + 2, 8),
-                    "preTag": "",
-                    "postTag": "",
-                }
-            },
-        }
-        url = (
-            f"{EASTMONEY_SEARCH_URL}?cb=jQueryFundPulse"
-            f"&param={urllib.parse.quote(json.dumps(param_obj, ensure_ascii=False))}"
-        )
-        try:
-            async with _NEWS_SEMAPHORE:
-                resp = await client.get(url, headers=NEWS_HEADERS)
-                resp.raise_for_status()
-            text = resp.text.strip()
-            l_idx = text.find("(")
-            r_idx = text.rfind(")")
-            if l_idx < 0 or r_idx <= l_idx:
-                return []
-            payload = json.loads(text[l_idx + 1 : r_idx])
-        except (httpx.HTTPError, OSError, ValueError):
-            return []
-
-        articles = payload.get("result", {}).get("cmsArticleWebOld") or []
-        results: list[RelatedNewsItem] = []
-        kw_lower = kw.lower()
-
-        for art in articles:
-            if not isinstance(art, dict):
-                continue
-            title = _clean_text(art.get("title"))
-            summary = _clean_text(art.get("content"))
-            if not title:
-                continue
-            # 严格校验相关性，避免搜索接口返回无关时政或杂项
-            if kw_lower not in title.lower() and kw_lower not in summary.lower():
-                continue
-
-            pub_raw = str(art.get("date") or "").strip()
-            if not _is_recent_news(pub_raw, today_str, max_days=6):
-                continue
-
-            pub_short = pub_raw[:16] if len(pub_raw) >= 16 else pub_raw
-            item_url = _normalize_url(art.get("url"))
-            media = _clean_text(art.get("mediaName")) or "东方财富"
-            results.append(
-                RelatedNewsItem(
-                    id=_make_news_id(item_url or title),
-                    title=title,
-                    summary=summary[:160],
-                    source=media,
-                    published_at=pub_short,
-                    url=item_url,
-                    is_today=pub_short.startswith(today_str),
-                    matched_tags=[kw],
-                    channel="eastmoney_news",
-                )
-            )
-
-        # 按时间倒序排列，确保最新资讯靠前
-        results.sort(key=lambda x: x.published_at, reverse=True)
-        return results[:limit]
-
-    return await cache.get_or_load(
-        cache_key,
-        ttl=300.0,
-        loader=_load,
-        should_cache=lambda items: len(items) > 0,
-    )
-
-
-async def fetch_market_flash_news(
-    client: httpx.AsyncClient,
-    cache: AsyncTTLCache,
-    today_str: str,
-    limit: int = 30,
-) -> tuple[list[RelatedNewsItem], dict[str, list[str]]]:
+def _should_bind_holdings_to_quote(
+    quote: FundQuote | None,
+    intraday_active: bool,
+    expected_nav_date_str: str,
+) -> bool:
     """
-    获取全市场 7x24 实时快讯（主通道东方财富 7x24，备通道新浪财经 7x24）。
-    同时返回 news_id -> 关联股票 secid 列表，便于精准匹配重仓股。
+    校验当前重仓股实时涨跌是否与基金展示的涨跌幅处于同一交易日基准：
+    - 工作日开盘后（intraday_active=True）：重仓股涨跌即今日实时表现，可绑定归因。
+    - 周末或工作日 09:30 盘前：仅当基金净值日期已更新至最近一个交易日（expected_nav_date_str）时，
+      股票收盘涨跌才与该净值同日对应；若为滞后 T-2 的 QDII 净值，则不强行套用昨日个股涨跌。
     """
-    cache_key = f"news:flash:{today_str}"
-
-    async def _load() -> tuple[list[RelatedNewsItem], dict[str, list[str]]]:
-        items: list[RelatedNewsItem] = []
-        secid_map: dict[str, list[str]] = {}
-
-        # 主通道：东方财富 7x24 快讯
-        try:
-            async with _NEWS_SEMAPHORE:
-                resp = await client.get(
-                    EASTMONEY_724_URL,
-                    params={
-                        "client": "web",
-                        "biz": "web_724",
-                        "fastColumn": "102",
-                        "sortEnd": "",
-                        "pageSize": str(limit),
-                        "req_trace": "fundpulse",
-                    },
-                    headers=NEWS_HEADERS,
-                )
-                resp.raise_for_status()
-            data = resp.json()
-            raw_list = data.get("data", {}).get("fastNewsList") or []
-            for row in raw_list:
-                if not isinstance(row, dict):
-                    continue
-                title = _clean_text(row.get("title"))
-                summary = _clean_text(row.get("summary"))
-                if not title and summary:
-                    title = summary[:48]
-                if not title:
-                    continue
-                code = str(row.get("code") or "").strip()
-                pub = str(row.get("showTime") or "").strip()[:16]
-                url = f"https://finance.eastmoney.com/a/{code}.html" if code else ""
-                nid = _make_news_id(code or title)
-                items.append(
-                    RelatedNewsItem(
-                        id=nid,
-                        title=title,
-                        summary=summary[:180],
-                        source="东方财富快讯",
-                        published_at=pub,
-                        url=url,
-                        is_today=pub.startswith(today_str),
-                        matched_tags=[],
-                        channel="eastmoney_724",
-                    )
-                )
-                stock_list = row.get("stockList") or []
-                if isinstance(stock_list, list) and stock_list:
-                    secid_map[nid] = [str(s) for s in stock_list if isinstance(s, str)]
-        except (httpx.HTTPError, OSError, ValueError):
-            pass
-
-        if items:
-            return items, secid_map
-
-        # 备通道：新浪财经 7x24 电报
-        try:
-            async with _NEWS_SEMAPHORE:
-                resp = await client.get(
-                    SINA_724_URL,
-                    params={"page": "1", "page_size": str(limit), "zhibo_id": "152"},
-                    headers=NEWS_HEADERS,
-                )
-                resp.raise_for_status()
-            data = resp.json()
-            raw_list = data.get("result", {}).get("data", {}).get("feed", {}).get("list") or []
-            for row in raw_list:
-                if not isinstance(row, dict):
-                    continue
-                rich = _clean_text(row.get("rich_text"))
-                if not rich:
-                    continue
-                # 提取【标题】作为标题
-                m = re.match(r"^【([^】]{4,60})】(.*)$", rich)
-                if m:
-                    title = m.group(1).strip()
-                    summary = m.group(2).strip() or rich
-                else:
-                    title = rich[:46]
-                    summary = rich
-                pub = str(row.get("create_time") or "").strip()[:16]
-                url = _normalize_url(row.get("docurl"))
-                nid = _make_news_id(str(row.get("id") or title))
-                items.append(
-                    RelatedNewsItem(
-                        id=nid,
-                        title=title,
-                        summary=summary[:180],
-                        source="新浪财经电报",
-                        published_at=pub,
-                        url=url,
-                        is_today=pub.startswith(today_str),
-                        matched_tags=[],
-                        channel="sina_724",
-                    )
-                )
-        except (httpx.HTTPError, OSError, ValueError):
-            pass
-
-        return items, secid_map
-
-    return await cache.get_or_load(
-        cache_key,
-        ttl=120.0,
-        loader=_load,
-        should_cache=lambda res: len(res[0]) > 0,
-    )
-
-
-def _merge_and_dedupe_news(
-    candidates: list[RelatedNewsItem],
-    limit: int,
-) -> list[RelatedNewsItem]:
-    """合并去重多通道新闻，合并关联标签，优先展示今日且最新发布的资讯"""
-    merged: dict[str, RelatedNewsItem] = {}
-
-    for item in candidates:
-        fp = _title_fingerprint(item.title)
-        if not fp:
-            continue
-        existing = merged.get(fp)
-        if existing is None:
-            merged[fp] = item.model_copy(deep=True)
-        else:
-            # 合并标签，保留更完整的摘要与链接
-            for tag in item.matched_tags:
-                if tag not in existing.matched_tags:
-                    existing.matched_tags.append(tag)
-            if not existing.url and item.url:
-                existing.url = item.url
-            if len(item.summary) > len(existing.summary):
-                existing.summary = item.summary
-
-    ordered = sorted(
-        merged.values(),
-        key=lambda x: (
-            1 if x.is_today else 0,
-            min(len(x.matched_tags), 3),
-            x.published_at,
-        ),
-        reverse=True,
-    )
-    return ordered[:limit]
+    if intraday_active:
+        return True
+    if quote is not None and quote.nav_date:
+        return quote.nav_date >= expected_nav_date_str
+    return True
 
 
 def _build_fund_auto_summary(
@@ -556,6 +285,7 @@ def _build_fund_auto_summary(
     drivers: list[StockAttributionItem],
     drags: list[StockAttributionItem],
     news_count: int,
+    normalized: bool = False,
 ) -> str:
     """生成无需 AI 的精准一句话量化归因简评"""
     theme_str = " / ".join(theme_tags[:2]) if theme_tags else "综合"
@@ -565,6 +295,8 @@ def _build_fund_auto_summary(
 
     sign_word = "上涨" if change_pct > 0 else ("下跌" if change_pct < 0 else "平盘")
     pct_str = f"{change_pct:+.2f}%"
+    contrib_prefix = "归一化拉动约" if normalized else "按持仓权重贡献约"
+    drag_prefix = "归一化拖累约" if normalized else "按持仓权重拖累约"
 
     if change_pct >= 0 and drivers:
         top_names = "、".join(
@@ -573,7 +305,11 @@ def _build_fund_auto_summary(
             if s.change_pct is not None
         )
         total_contrib = sum(s.contribution_pct or 0.0 for s in drivers[:3])
-        extra = f"，前三领涨股合计拉动约 {total_contrib:+.2f}%" if total_contrib > 0.01 else ""
+        extra = (
+            f"，前三领涨股合计{contrib_prefix} {total_contrib:+.2f}%"
+            if total_contrib > 0.01
+            else ""
+        )
         return f"{change_label}{sign_word} {pct_str}，主要由重仓股 {top_names} 强势拉动{extra}。"
 
     if change_pct < 0 and drags:
@@ -583,7 +319,11 @@ def _build_fund_auto_summary(
             if s.change_pct is not None
         )
         total_contrib = sum(s.contribution_pct or 0.0 for s in drags[:3])
-        extra = f"，前三领跌股合计拖累约 {total_contrib:+.2f}%" if total_contrib < -0.01 else ""
+        extra = (
+            f"，前三领跌股合计{drag_prefix} {total_contrib:+.2f}%"
+            if total_contrib < -0.01
+            else ""
+        )
         return f"{change_label}{sign_word} {pct_str}，主要受重仓股 {top_names} 回调拖累{extra}。"
 
     if "债市固收" in theme_tags or "货币现金" in theme_tags:
@@ -596,36 +336,6 @@ def _build_fund_auto_summary(
     return f"{change_label}{sign_word} {pct_str}，波动跟随【{theme_str}】板块整体情绪。{news_hint}"
 
 
-def _match_flash_for_fund(
-    flash_items: list[RelatedNewsItem],
-    secid_map: dict[str, list[str]],
-    secids: set[str],
-    keywords: list[str],
-    tag_prefix: str | None = None,
-) -> list[RelatedNewsItem]:
-    """从 7x24 实时快讯中筛选命中该基金重仓 secid 或主题关键词的当日快讯"""
-    matched: list[RelatedNewsItem] = []
-    kw_lower = [k.lower() for k in keywords if len(k) >= 2]
-
-    for item in flash_items:
-        hit_tags: list[str] = []
-        item_secids = set(secid_map.get(item.id, []))
-        if secids and (secids & item_secids):
-            hit_tags.append(tag_prefix or "重仓股快讯")
-
-        haystack = f"{item.title} {item.summary}".lower()
-        for kw, kw_l in zip(keywords, kw_lower, strict=False):
-            if kw_l in haystack and kw not in hit_tags:
-                hit_tags.append(kw)
-
-        if hit_tags:
-            copied = item.model_copy(deep=True)
-            copied.matched_tags = hit_tags[:3]
-            matched.append(copied)
-
-    return matched
-
-
 async def analyze_fund(
     provider: FundProvider,
     client: httpx.AsyncClient,
@@ -633,25 +343,42 @@ async def analyze_fund(
     code: str,
 ) -> FundAttributionResponse:
     """生成单只基金的当日涨跌归因与相关实时新闻推送"""
-    today_str = now_shanghai().strftime("%Y-%m-%d")
-
-    batch_task = provider.fetch_batch_quotes([code])
-    detail_task = provider.fetch_fund_detail(code)
-    flash_task = fetch_market_flash_news(client, cache, today_str, limit=30)
+    now_dt = now_shanghai()
+    today_str = now_dt.strftime("%Y-%m-%d")
+    intraday_active = is_intraday_session_active(now_dt)
+    expected_nav_str = latest_expected_nav_date(now_dt).strftime("%Y-%m-%d")
 
     batch, detail, (flash_items, secid_map) = await asyncio.gather(
-        batch_task, detail_task, flash_task
+        provider.fetch_batch_quotes([code]),
+        provider.fetch_fund_detail(code),
+        fetch_market_flash_news(client, cache, today_str, limit=30),
     )
     quote = batch.quotes[0] if batch.quotes else None
 
     fund_name = (quote.name if quote and quote.name else detail.name) or code
     fund_type = (quote.fund_type if quote and quote.fund_type else detail.fund_type) or ""
     change_pct, change_label = _extract_quote_change(quote, detail, today_str)
+    coverage_pct = (
+        detail.holdings_coverage_pct
+        if detail.holdings_coverage_pct is not None
+        else (0.0 if not detail.holdings else None)
+    )
 
-    theme_tags, search_keywords = extract_fund_themes(fund_name, fund_type)
-    top_drivers, top_drags = compute_stock_attributions(detail.holdings)
+    theme_tags, search_keywords = extract_fund_themes(fund_name, fund_type, coverage_pct)
 
-    # 选择与当前涨跌方向最相关的前 2 只重仓股作为精准新闻搜索词
+    is_norm_est = bool(
+        quote
+        and quote.source == "holdings_estimate"
+        and (detail.holdings_coverage_pct or 0.0) >= 30.0
+    )
+    if _should_bind_holdings_to_quote(quote, intraday_active, expected_nav_str):
+        top_drivers, top_drags = compute_stock_attributions(
+            detail.holdings,
+            normalize_for_estimate=is_norm_est,
+        )
+    else:
+        top_drivers, top_drags = [], []
+
     focus_stocks: list[HoldingStock] = []
     if change_pct is not None and change_pct < 0 and top_drags:
         drag_codes = {d.code for d in top_drags[:2]}
@@ -668,9 +395,7 @@ async def analyze_fund(
         if kw and kw not in stock_keywords and kw not in search_keywords:
             stock_keywords.append(kw)
 
-    # 最多并发查 4 个高价值关键词（主题词 + 核心重仓股）
     query_keywords = (stock_keywords[:2] + search_keywords[:2])[:4]
-
     kw_results_lists = await asyncio.gather(
         *(
             fetch_eastmoney_keyword_news(client, cache, kw, today_str, limit=5)
@@ -682,9 +407,8 @@ async def analyze_fund(
     for lst in kw_results_lists:
         all_candidates.extend(lst)
 
-    # 补充 7x24 快讯中命中的当日热点
     holding_secids = {h.secid for h in detail.holdings if h.secid}
-    flash_hits = _match_flash_for_fund(
+    flash_hits = match_flash_for_fund(
         flash_items,
         secid_map,
         holding_secids,
@@ -692,7 +416,7 @@ async def analyze_fund(
     )
     all_candidates.extend(flash_hits)
 
-    merged_news = _merge_and_dedupe_news(all_candidates, limit=10)
+    merged_news = merge_and_dedupe_news(all_candidates, limit=10)
     auto_summary = _build_fund_auto_summary(
         change_pct=change_pct,
         change_label=change_label,
@@ -700,6 +424,7 @@ async def analyze_fund(
         drivers=top_drivers,
         drags=top_drags,
         news_count=len(merged_news),
+        normalized=is_norm_est,
     )
 
     return FundAttributionResponse(
@@ -728,6 +453,8 @@ async def build_daily_brief(
     """构建首页「今日涨跌复盘中心」：全自选基金涨跌归因榜 + 相关当日新闻推送"""
     now_dt = now_shanghai()
     today_str = now_dt.strftime("%Y-%m-%d")
+    intraday_active = is_intraday_session_active(now_dt)
+    expected_nav_str = latest_expected_nav_date(now_dt).strftime("%Y-%m-%d")
     market_status = get_market_status(now_dt)
     market_label = get_market_label(market_status)
 
@@ -737,8 +464,7 @@ async def build_daily_brief(
     )
 
     quotes = batch.quotes
-    # 为每只基金计算涨跌幅与主题标签
-    quote_entries: list[tuple[FundQuote, float | None, str, list[str], list[str]]] = []
+    quote_entries: list[tuple[FundQuote, float | None, str]] = []
     up_count = 0
     down_count = 0
     flat_count = 0
@@ -746,8 +472,7 @@ async def build_daily_brief(
 
     for q in quotes:
         chg, chg_label = _extract_quote_change(q, None, today_str)
-        tags, search_kws = extract_fund_themes(q.name, q.fund_type)
-        quote_entries.append((q, chg, chg_label, tags, search_kws))
+        quote_entries.append((q, chg, chg_label))
         if chg is None or abs(chg) < 0.005:
             flat_count += 1
         elif chg > 0:
@@ -759,7 +484,6 @@ async def build_daily_brief(
 
     avg_change = round(sum(valid_changes) / len(valid_changes), 2) if valid_changes else None
 
-    # 选出今日涨跌幅最显著的最多 10 只基金并发拉取重仓归因，兼顾深度与秒开速度
     ranked_for_detail = sorted(
         quote_entries,
         key=lambda e: abs(e[1]) if e[1] is not None else -1.0,
@@ -776,10 +500,8 @@ async def build_daily_brief(
             if isinstance(d, FundDetail):
                 detail_map[c] = d
 
-    # 收集全组合高频新闻搜索词（优先异动基金的主题词和领涨/领跌重仓股）
     keyword_to_fund_names: dict[str, list[str]] = {}
     all_holding_secids: set[str] = set()
-    secid_to_fund_name: dict[str, str] = {}
 
     def _register_kw(kw: str, short_fund: str) -> None:
         if not kw:
@@ -790,18 +512,28 @@ async def build_daily_brief(
 
     brief_items: list[DailyBriefFundItem] = []
 
-    for q, chg, chg_label, tags, search_kws in quote_entries:
+    for q, chg, chg_label in quote_entries:
         detail = detail_map.get(q.code)
+        cov = (
+            detail.holdings_coverage_pct
+            if detail and detail.holdings_coverage_pct is not None
+            else q.holdings_coverage_pct
+        )
+        tags, search_kws = extract_fund_themes(q.name, q.fund_type, cov)
         short_fund = q.name[:10] + ("…" if len(q.name) > 10 else "")
         drivers: list[StockAttributionItem] = []
         drags: list[StockAttributionItem] = []
+        is_norm_est = bool(q.source == "holdings_estimate" and (cov or 0.0) >= 30.0)
 
         if detail and detail.holdings:
-            drivers, drags = compute_stock_attributions(detail.holdings)
+            if _should_bind_holdings_to_quote(q, intraday_active, expected_nav_str):
+                drivers, drags = compute_stock_attributions(
+                    detail.holdings,
+                    normalize_for_estimate=is_norm_est,
+                )
             for h in detail.holdings[:5]:
                 if h.secid:
                     all_holding_secids.add(h.secid)
-                    secid_to_fund_name.setdefault(h.secid, short_fund)
 
         lead_stock: StockAttributionItem | None = None
         if chg is not None and chg < 0 and drags:
@@ -828,6 +560,7 @@ async def build_daily_brief(
             drivers=drivers,
             drags=drags,
             news_count=0,
+            normalized=is_norm_est,
         )
 
         brief_items.append(
@@ -845,7 +578,6 @@ async def build_daily_brief(
             )
         )
 
-    # 选取 Top 6 最具代表性的关键词并发拉取相关新闻
     top_keywords = sorted(
         keyword_to_fund_names.keys(),
         key=lambda k: len(keyword_to_fund_names[k]),
@@ -870,30 +602,25 @@ async def build_daily_brief(
             copied.matched_tags = tags_merged
             theme_candidates.append(copied)
 
-    # 同步检查 7x24 当日快讯是否直接命中组合主题或重仓股
-    all_kw_list = list(keyword_to_fund_names.keys())
-    flash_hits = _match_flash_for_fund(
+    flash_hits = match_flash_for_fund(
         flash_items,
         secid_map,
         all_holding_secids,
-        all_kw_list,
+        list(keyword_to_fund_names.keys()),
         tag_prefix="持仓重仓快讯",
     )
     theme_candidates.extend(flash_hits)
+    theme_news = merge_and_dedupe_news(theme_candidates, limit=18)
 
-    theme_news = _merge_and_dedupe_news(theme_candidates, limit=18)
-
-    # 统计每只基金关联到的新闻条数
     for item in brief_items:
         kws = set(item.theme_tags)
         if item.lead_stock_name:
             kws.add(item.lead_stock_name)
-        count = 0
-        for n in theme_news:
-            hay = f"{n.title} {' '.join(n.matched_tags)}"
-            if any(k and k in hay for k in kws):
-                count += 1
-        item.related_news_count = count
+        item.related_news_count = sum(
+            1
+            for n in theme_news
+            if any(k and k in f"{n.title} {' '.join(n.matched_tags)}" for k in kws)
+        )
 
     gainers = sorted(
         [x for x in brief_items if x.change_pct is not None and x.change_pct > 0],

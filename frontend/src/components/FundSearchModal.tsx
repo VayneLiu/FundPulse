@@ -24,12 +24,13 @@ export function FundSearchModal({
 
   useEffect(() => {
     if (open) {
-      setTimeout(() => inputRef.current?.focus(), 40);
-    } else {
-      setQuery('');
-      setResults([]);
-      setError(null);
+      const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 40);
+      return () => window.clearTimeout(focusTimer);
     }
+    setQuery('');
+    setResults([]);
+    setError(null);
+    return undefined;
   }, [open]);
 
   useEffect(() => {

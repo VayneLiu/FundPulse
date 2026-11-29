@@ -1,7 +1,8 @@
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterable
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import (
     APIRouter,
@@ -18,6 +19,7 @@ from fastapi import (
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from backend.app.config import settings
+from backend.app.routers.auth import extract_bearer_token
 from backend.app.schemas import (
     AiAnalysisSummary,
     DailyBriefAiRequest,
@@ -35,6 +37,7 @@ from backend.app.schemas import (
     VerifyPasscodeRequest,
     VerifyPasscodeResponse,
 )
+from backend.app.services.auth_service import verify_access_token
 from backend.app.services.fund_provider import (
     FUND_CODE_RE,
     FundProvider,
@@ -48,11 +51,45 @@ from backend.app.services.news_analysis import (
     generate_fund_ai_summary,
 )
 from backend.app.services.screenshot_importer import (
+    check_passcode_rate_limit,
     check_rate_limit,
     import_from_screenshots,
+    record_passcode_failure,
     resolve_gemini_api_key,
 )
 from backend.app.services.stock_quotes import fetch_stock_intraday, fetch_stock_kline
+
+logger = logging.getLogger(__name__)
+
+
+def _get_client_ip(request: Request) -> str:
+    """提取客户端真实 IP（兼容 Cloud Run X-Forwarded-For 代理头）"""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first_ip = forwarded.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    return request.client.host if request.client else "unknown"
+
+
+def _raise_for_gemini_error(exc: Exception, action_label: str) -> NoReturn:
+    """统一转换并脱敏 Gemini 上游异常，避免向前端暴露 SDK 内部报错原文"""
+    msg = str(exc)
+    logger.warning("%s调用 Gemini 异常: type=%s", action_label, type(exc).__name__)
+    if "API_KEY_INVALID" in msg or "PERMISSION_DENIED" in msg or "401" in msg or "403" in msg:
+        raise HTTPException(
+            status_code=401,
+            detail="Gemini API Key 无效或无访问权限，请检查密钥设置",
+        ) from exc
+    if "RESOURCE_EXHAUSTED" in msg or "429" in msg:
+        raise HTTPException(
+            status_code=429,
+            detail="AI 模型调用额度或频率已达上限，请稍后再试",
+        ) from exc
+    raise HTTPException(
+        status_code=502,
+        detail=f"{action_label}服务暂时繁忙，请稍后重试",
+    ) from exc
 
 
 def get_fund_provider(request: Request) -> FundProvider:
@@ -85,22 +122,87 @@ async def get_fund_quotes(
     return await provider.fetch_batch_quotes(code_list)
 
 
+async def _is_request_authenticated(request: Request) -> bool:
+    """检查当前请求是否携带已登录用户的有效访问令牌"""
+    token = extract_bearer_token(request.headers.get("authorization"))
+    if not token:
+        return False
+    verified = verify_access_token(token)
+    if verified is None:
+        return False
+    store = getattr(request.app.state, "portfolio_store", None)
+    if store is None:
+        return True
+    user = await store.get_user(verified[0])
+    return user is not None
+
+
+async def _authorize_gemini_request(
+    request: Request,
+    user_api_key: str | None,
+    passcode: str | None,
+    rate_limit_label: str,
+) -> str:
+    """统一执行 AI 接口的登录态/口令/个人 Key 校验与按 IP 频率限制"""
+    client_ip = _get_client_ip(request)
+    if not check_passcode_rate_limit(client_ip):
+        raise HTTPException(status_code=429, detail="口令尝试过于频繁，请 1 分钟后再试")
+
+    # 已通过邀请码注册并登录的用户，在服务端已配置 Key 时直接放行无需再输口令
+    cleaned_user_key = (user_api_key or "").strip()
+    if (
+        not cleaned_user_key
+        and settings.gemini_api_key.strip()
+        and await _is_request_authenticated(request)
+    ):
+        if not check_rate_limit(client_ip):
+            raise HTTPException(
+                status_code=429, detail=f"{rate_limit_label}请求过于频繁，请 1 分钟后再试"
+            )
+        return settings.gemini_api_key.strip()
+
+    effective_key, auth_err = resolve_gemini_api_key(
+        user_api_key=user_api_key,
+        passcode=passcode,
+    )
+    if auth_err or not effective_key:
+        if "口令" in (auth_err or ""):
+            record_passcode_failure(client_ip)
+            raise HTTPException(status_code=401, detail=auth_err)
+        raise HTTPException(status_code=400, detail=auth_err)
+
+    if not check_rate_limit(client_ip):
+        raise HTTPException(
+            status_code=429, detail=f"{rate_limit_label}请求过于频繁，请 1 分钟后再试"
+        )
+    return effective_key
+
+
 @router.get("/import-config")
-async def get_import_config() -> ImportConfigResponse:
-    """返回服务端截图识别配置状态（仅布尔值，不暴露任何密钥）"""
+async def get_import_config(request: Request) -> ImportConfigResponse:
+    """返回服务端截图识别配置状态（已登录用户自动免除重复口令校验）"""
+    logged_in = await _is_request_authenticated(request)
     return ImportConfigResponse(
         server_key_configured=bool(settings.gemini_api_key.strip()),
-        passcode_required=bool(settings.import_passcode.strip()),
+        passcode_required=bool(settings.import_passcode.strip()) and not logged_in,
         model=settings.gemini_model,
         max_files=settings.import_max_files,
     )
 
 
 @router.post("/verify-import-passcode")
-async def verify_import_passcode(body: VerifyPasscodeRequest) -> VerifyPasscodeResponse:
-    """校验截图导入解锁密码，通过后前端才开放上传界面"""
+async def verify_import_passcode(
+    request: Request,
+    body: VerifyPasscodeRequest,
+) -> VerifyPasscodeResponse:
+    """校验截图导入解锁密码（含按 IP 防穷举限流），通过后前端才开放上传界面"""
+    client_ip = _get_client_ip(request)
+    if not check_passcode_rate_limit(client_ip):
+        raise HTTPException(status_code=429, detail="口令尝试过于频繁，请 1 分钟后再试")
+
     _key, err = resolve_gemini_api_key(user_api_key=None, passcode=body.passcode)
     if err:
+        record_passcode_failure(client_ip)
         raise HTTPException(status_code=401, detail=err)
     return VerifyPasscodeResponse(verified=True)
 
@@ -110,6 +212,7 @@ ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "i
 
 @router.post("/import-screenshot", max_body_size=15 * 1024 * 1024)
 async def import_fund_screenshot(
+    request: Request,
     provider: FundProviderDep,
     files: Annotated[list[UploadFile], File(description="1~5 张基金持仓截图")],
     passcode: Annotated[str | None, Form()] = None,
@@ -124,16 +227,12 @@ async def import_fund_screenshot(
             status_code=422, detail=f"单次最多上传 {settings.import_max_files} 张截图"
         )
 
-    effective_key, auth_err = resolve_gemini_api_key(
+    effective_key = await _authorize_gemini_request(
+        request=request,
         user_api_key=x_gemini_api_key,
         passcode=passcode or x_import_passcode,
+        rate_limit_label="识别",
     )
-    if auth_err or not effective_key:
-        status_code = 401 if "口令" in (auth_err or "") else 400
-        raise HTTPException(status_code=status_code, detail=auth_err)
-
-    if not check_rate_limit():
-        raise HTTPException(status_code=429, detail="识别请求过于频繁，请 1 分钟后再试")
 
     images: list[tuple[bytes, str]] = []
     for f in files:
@@ -158,12 +257,7 @@ async def import_fund_screenshot(
             api_key=effective_key,
         )
     except Exception as exc:
-        msg = str(exc)
-        if "API_KEY_INVALID" in msg or "403" in msg or "401" in msg:
-            raise HTTPException(
-                status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
-            ) from exc
-        raise HTTPException(status_code=502, detail=f"AI 截图识别失败：{msg[:160]}") from exc
+        _raise_for_gemini_error(exc, "AI 截图识别")
 
 
 @router.get("/stock/intraday")
@@ -237,16 +331,12 @@ async def post_daily_brief_ai_summary(
     if not code_list:
         raise HTTPException(status_code=422, detail="请至少提供一个有效的 6 位基金代码")
 
-    effective_key, auth_err = resolve_gemini_api_key(
+    effective_key = await _authorize_gemini_request(
+        request=request,
         user_api_key=x_gemini_api_key,
         passcode=body.passcode or x_import_passcode,
+        rate_limit_label="AI 分析",
     )
-    if auth_err or not effective_key:
-        status_code = 401 if "口令" in (auth_err or "") else 400
-        raise HTTPException(status_code=status_code, detail=auth_err)
-
-    if not check_rate_limit():
-        raise HTTPException(status_code=429, detail="AI 分析请求过于频繁，请 1 分钟后再试")
 
     brief = await build_daily_brief(
         provider=provider,
@@ -261,12 +351,7 @@ async def post_daily_brief_ai_summary(
             api_key=effective_key,
         )
     except Exception as exc:
-        msg = str(exc)
-        if "API_KEY_INVALID" in msg or "403" in msg or "401" in msg:
-            raise HTTPException(
-                status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
-            ) from exc
-        raise HTTPException(status_code=502, detail=f"AI 组合复盘生成失败：{msg[:160]}") from exc
+        _raise_for_gemini_error(exc, "AI 组合复盘")
 
 
 @router.get("/{code}/analysis")
@@ -299,16 +384,12 @@ async def post_fund_ai_analysis(
     if not FUND_CODE_RE.match(code):
         raise HTTPException(status_code=422, detail="基金代码必须为 6 位数字")
 
-    effective_key, auth_err = resolve_gemini_api_key(
+    effective_key = await _authorize_gemini_request(
+        request=request,
         user_api_key=x_gemini_api_key,
         passcode=(body.passcode if body else None) or x_import_passcode,
+        rate_limit_label="AI 分析",
     )
-    if auth_err or not effective_key:
-        status_code = 401 if "口令" in (auth_err or "") else 400
-        raise HTTPException(status_code=status_code, detail=auth_err)
-
-    if not check_rate_limit():
-        raise HTTPException(status_code=429, detail="AI 分析请求过于频繁，请 1 分钟后再试")
 
     analysis = await analyze_fund(
         provider=provider,
@@ -323,12 +404,7 @@ async def post_fund_ai_analysis(
             api_key=effective_key,
         )
     except Exception as exc:
-        msg = str(exc)
-        if "API_KEY_INVALID" in msg or "403" in msg or "401" in msg:
-            raise HTTPException(
-                status_code=401, detail="Gemini API Key 无效或无权限，请检查密钥设置"
-            ) from exc
-        raise HTTPException(status_code=502, detail=f"AI 涨跌解读生成失败：{msg[:160]}") from exc
+        _raise_for_gemini_error(exc, "AI 涨跌解读")
 
 
 @router.get("/{code}/detail")

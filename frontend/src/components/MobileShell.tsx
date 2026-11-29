@@ -3,12 +3,14 @@ import {
   Eye,
   Flame,
   ImagePlus,
+  LogOut,
   Moon,
   MoreHorizontal,
   Plus,
   QrCode,
   RefreshCw,
   Sun,
+  User,
   Wallet,
 } from 'lucide-react';
 import type { ThemeMode } from '../hooks/useTheme';
@@ -18,6 +20,7 @@ export type MobileTab = 'holdings' | 'watchlist' | 'brief';
 
 interface MobileTopBarProps {
   activeTab: MobileTab;
+  userDisplayName: string;
   meta: Omit<QuotesBatchResponse, 'quotes'> | null;
   loading: boolean;
   theme: ThemeMode;
@@ -26,6 +29,7 @@ interface MobileTopBarProps {
   onOpenScreenshotImport: () => void;
   onOpenSync: () => void;
   onRefresh: () => void;
+  onLogout: () => void;
 }
 
 const TAB_TITLE: Record<MobileTab, string> = {
@@ -36,6 +40,7 @@ const TAB_TITLE: Record<MobileTab, string> = {
 
 export function MobileTopBar({
   activeTab,
+  userDisplayName,
   meta,
   loading,
   theme,
@@ -44,6 +49,7 @@ export function MobileTopBar({
   onOpenScreenshotImport,
   onOpenSync,
   onRefresh,
+  onLogout,
 }: MobileTopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -85,15 +91,19 @@ export function MobileTopBar({
         </span>
       </div>
 
-      {/* 右侧极简 `+` 与 `···` 更多菜单 */}
+      {/* 右侧极简「刷新」与「···」更多菜单（添加基金收纳至菜单首项） */}
       <div className="relative flex shrink-0 items-center gap-1.5" ref={menuRef}>
         <button
           type="button"
-          onClick={onOpenSearch}
-          aria-label="添加基金"
-          className="mobile-surface flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border text-slate-200 transition-colors active:scale-95"
+          disabled={loading}
+          onClick={onRefresh}
+          aria-label="立即刷新行情"
+          className="mobile-surface flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border text-slate-200 transition-colors active:scale-95 disabled:opacity-60"
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <RefreshCw
+            className={`h-4 w-4 ${loading ? 'animate-spin text-sky-400' : ''}`}
+            aria-hidden="true"
+          />
         </button>
 
         <button
@@ -108,9 +118,26 @@ export function MobileTopBar({
           <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
         </button>
 
-        {/* 轻盈右上角弹出菜单：收纳截图导入 / 同步 / 刷新 / 主题切换 */}
+        {/* 轻盈右上角弹出菜单：收纳添加基金 / 截图导入 / 备份 / 主题切换 / 退出账号 */}
         {menuOpen ? (
-          <div className="mobile-surface absolute right-0 top-10 z-50 w-44 overflow-hidden rounded-2xl border py-1.5 shadow-xl">
+          <div className="mobile-surface absolute right-0 top-10 z-50 w-48 overflow-hidden rounded-2xl border py-1.5 shadow-xl">
+            <div className="flex items-center gap-2 border-b border-slate-800/70 px-3.5 py-2 text-[11px] text-slate-400">
+              <User className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              <span className="truncate font-medium text-slate-200">{userDisplayName}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenSearch();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/60"
+            >
+              <Plus className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              搜索添加基金
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -119,7 +146,7 @@ export function MobileTopBar({
               }}
               className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/60"
             >
-              <ImagePlus className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              <ImagePlus className="h-4 w-4 text-indigo-300" aria-hidden="true" />
               AI 截图导入持仓
             </button>
 
@@ -132,23 +159,7 @@ export function MobileTopBar({
               className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/60"
             >
               <QrCode className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-              同步与备份
-            </button>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setMenuOpen(false);
-                onRefresh();
-              }}
-              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/60 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-4 w-4 text-slate-400 ${loading ? 'animate-spin text-sky-400' : ''}`}
-                aria-hidden="true"
-              />
-              立即刷新行情
+              导出/恢复备份
             </button>
 
             <div className="my-1 border-t border-slate-800/70" />
@@ -172,6 +183,18 @@ export function MobileTopBar({
                   切换暗黑模式
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onLogout();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-red-400 transition-colors hover:bg-red-500/10"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              退出登录
             </button>
           </div>
         ) : null}

@@ -54,8 +54,63 @@ NOISE_WORDS = (
     "股票",
 )
 
-# 简单内存滑动窗口限流器（防止公开服务被恶意高频刷接口）
-_rate_window: deque[float] = deque()
+# 按客户端标识隔离的内存滑动窗口限流器（防止公开服务被高频刷流或穷举口令）
+_rate_windows: dict[str, deque[float]] = {}
+_passcode_fail_windows: dict[str, deque[float]] = {}
+PASSCODE_FAIL_LIMIT_PER_MIN = 5
+
+
+def _prune_and_check(
+    buckets: dict[str, deque[float]],
+    key: str,
+    limit: int,
+    record: bool = True,
+) -> bool:
+    """滑动窗口清理与配额检查，同时定期回收过期空桶防止内存增长"""
+    now = time.monotonic()
+    if len(buckets) > 512:
+        stale_keys = [k for k, dq in buckets.items() if not dq or now - dq[-1] > 60.0]
+        for k in stale_keys:
+            buckets.pop(k, None)
+
+    window = buckets.setdefault(key, deque())
+    while window and now - window[0] > 60.0:
+        window.popleft()
+    if len(window) >= limit:
+        return False
+    if record:
+        window.append(now)
+    return True
+
+
+def check_rate_limit(client_id: str = "global") -> bool:
+    """检查指定客户端过去 60 秒内的 AI 请求是否超过频率限制"""
+    return _prune_and_check(
+        _rate_windows,
+        key=client_id or "global",
+        limit=settings.import_rate_limit_per_min,
+        record=True,
+    )
+
+
+def check_passcode_rate_limit(client_id: str) -> bool:
+    """检查指定客户端过去 60 秒内口令错误次数是否已触发防穷举锁定"""
+    return _prune_and_check(
+        _passcode_fail_windows,
+        key=client_id or "global",
+        limit=PASSCODE_FAIL_LIMIT_PER_MIN,
+        record=False,
+    )
+
+
+def record_passcode_failure(client_id: str) -> None:
+    """记录一次口令校验失败"""
+    _prune_and_check(
+        _passcode_fail_windows,
+        key=client_id or "global",
+        limit=PASSCODE_FAIL_LIMIT_PER_MIN + 100,
+        record=True,
+    )
 
 
 class ExtractedFundItem(BaseModel):
@@ -76,17 +131,6 @@ class ScreenshotExtractionResult(BaseModel):
     items: list[ExtractedFundItem] = Field(default_factory=list)
     total_amount_hint: float | None = Field(default=None, description="截图顶部总金额（如有）")
     total_profit_hint: float | None = Field(default=None, description="截图顶部持有总收益（如有）")
-
-
-def check_rate_limit() -> bool:
-    """检查过去 60 秒内的识别请求是否超过频率限制"""
-    now = time.monotonic()
-    while _rate_window and now - _rate_window[0] > 60.0:
-        _rate_window.popleft()
-    if len(_rate_window) >= settings.import_rate_limit_per_min:
-        return False
-    _rate_window.append(now)
-    return True
 
 
 def resolve_gemini_api_key(

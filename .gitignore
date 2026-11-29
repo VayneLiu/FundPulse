@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 my-funds-import.json
+.local_data/
 
 # Python / uv
 .venv/

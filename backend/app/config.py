@@ -39,5 +39,14 @@ class Settings(BaseSettings):
     import_max_files: int = 5
     import_rate_limit_per_min: int = 8
 
+    # 多用户登录认证与 Firestore 云数据库持久化配置
+    invite_passcode: str = ""
+    auth_secret_key: str = ""
+    auth_token_days: int = 30
+    storage_backend: str = "auto"  # auto | firestore | local
+    gcp_project_id: str = "gen-lang-client-0821793056"
+    firestore_database: str = "(default)"
+    local_data_file: str = str(PROJECT_ROOT / ".local_data" / "portfolio_db.json")
+
 
 settings = Settings()

@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { STORAGE_KEYS, safeGetStorage, safeSetStorage } from '../utils/storage';
 
 export type ThemeMode = 'dark' | 'light';
 
-const THEME_STORAGE_KEY = 'fundpulse:theme';
-
 function getInitialTheme(): ThemeMode {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {
-    // 忽略隐私模式读取失败
-  }
+  const saved = safeGetStorage(STORAGE_KEYS.THEME);
+  if (saved === 'light' || saved === 'dark') return saved;
   return 'dark';
 }
 
@@ -26,11 +21,7 @@ export function useTheme() {
       root.classList.remove('light');
       root.classList.add('dark');
     }
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // 忽略存储写入失败
-    }
+    safeSetStorage(STORAGE_KEYS.THEME, theme);
   }, [theme]);
 
   const toggleTheme = useCallback(() => {

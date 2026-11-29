@@ -299,3 +299,64 @@ async def test_fund_analysis_and_daily_brief_endpoints() -> None:
                     settings.import_passcode = orig_pass
 
         await app.state.http_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_normalized_attributions_and_passcode_brute_force_limit() -> None:
+    """验证偏股基金重仓估算归一化贡献对齐、低权益偏债识别与口令防穷举限流"""
+    # 1. 低权益占比且名称不含“债”字的基金应兜底识别为债市固收
+    low_eq_tags, _ = extract_fund_themes("易方达稳健收益A", "", holdings_coverage_pct=0.0)
+    assert "债市固收" in low_eq_tags
+
+    # 2. 重仓合计 >= 30% 且启用 normalize_for_estimate 时，个股贡献之和等于归一化估算涨幅
+    holdings = [
+        HoldingStock(
+            code="600519",
+            secid="1.600519",
+            market="A",
+            name="贵州茅台",
+            weight_pct=30.0,
+            price=1500.0,
+            change_pct=4.0,
+        ),
+        HoldingStock(
+            code="000858",
+            secid="0.000858",
+            market="A",
+            name="五粮液",
+            weight_pct=20.0,
+            price=140.0,
+            change_pct=-1.0,
+        ),
+    ]
+    drivers, drags = compute_stock_attributions(holdings, normalize_for_estimate=True)
+    # 归一化涨幅 = (30*4 + 20*(-1)) / 50 = 2.0%
+    total_norm = (drivers[0].contribution_pct or 0.0) + (drags[0].contribution_pct or 0.0)
+    assert total_norm == pytest.approx(2.0, abs=1e-2)
+
+    # 3. 同一客户端 IP 连续输错口令超过 5 次应返回 429
+    orig_key = settings.gemini_api_key
+    orig_pass = settings.import_passcode
+    try:
+        settings.gemini_api_key = "fake-server-key"
+        settings.import_passcode = "correct-pass"
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as ac:
+            headers = {"X-Forwarded-For": "203.0.113.88"}
+            for _ in range(5):
+                r = await ac.post(
+                    "/api/funds/verify-import-passcode",
+                    json={"passcode": "wrong"},
+                    headers=headers,
+                )
+                assert r.status_code == 401
+            r_blocked = await ac.post(
+                "/api/funds/verify-import-passcode",
+                json={"passcode": "wrong"},
+                headers=headers,
+            )
+            assert r_blocked.status_code == 429
+    finally:
+        settings.gemini_api_key = orig_key
+        settings.import_passcode = orig_pass

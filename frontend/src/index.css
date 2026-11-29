@@ -293,6 +293,14 @@ html.light .text-\[\#4ADE80\] {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+html.light .bg-indigo-500\/8 {
+  background-color: rgba(99, 102, 241, 0.06) !important;
+  border-color: rgba(99, 102, 241, 0.22) !important;
+}
+html.light .bg-red-500\/12 {
+  background-color: rgba(239, 68, 68, 0.08) !important;
+}
+
 /* Toast 通知在浅色模式下保持清晰对比 */
 html.light [role="status"] {
   background-color: #0f172a !important;

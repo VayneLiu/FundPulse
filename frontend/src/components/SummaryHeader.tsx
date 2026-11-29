@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Flame,
   ImagePlus,
+  LogOut,
   Moon,
   Plus,
   QrCode,
@@ -10,6 +11,7 @@ import {
   Sun,
   TrendingDown,
   TrendingUp,
+  User,
   Wallet,
 } from 'lucide-react';
 import type { ThemeMode } from '../hooks/useTheme';
@@ -19,6 +21,8 @@ import { formatMoney, formatPercent, trendTextClass } from '../utils/calc';
 
 interface SummaryHeaderProps {
   summary: PortfolioSummary;
+  userDisplayName: string;
+  activeAipCount: number;
   meta: Omit<QuotesBatchResponse, 'quotes'> | null;
   streamState: StreamState;
   lastUpdatedAt: string | null;
@@ -31,6 +35,7 @@ interface SummaryHeaderProps {
   onOpenScreenshotImport: () => void;
   onOpenSync: () => void;
   onRefresh: () => void;
+  onLogout: () => void;
 }
 
 const STREAM_BADGE: Record<StreamState, { label: string; dotClass: string }> = {
@@ -43,6 +48,8 @@ const STREAM_BADGE: Record<StreamState, { label: string; dotClass: string }> = {
 
 export function SummaryHeader({
   summary,
+  userDisplayName,
+  activeAipCount,
   meta,
   streamState,
   lastUpdatedAt,
@@ -55,6 +62,7 @@ export function SummaryHeader({
   onOpenScreenshotImport,
   onOpenSync,
   onRefresh,
+  onLogout,
 }: SummaryHeaderProps) {
   const badge = STREAM_BADGE[streamState];
   const isTrading = meta?.market_status === 'trading';
@@ -74,6 +82,7 @@ export function SummaryHeader({
             <span>总持仓市值</span>
             <span className="font-mono-num text-[11px] text-slate-500">
               {summary.holdingCount} 只持仓
+              {activeAipCount > 0 ? ` · ${activeAipCount} 个定投` : ''}
             </span>
           </div>
 
@@ -233,11 +242,11 @@ export function SummaryHeader({
             <button
               type="button"
               onClick={onOpenSync}
-              aria-label="跨端同步与备份"
+              aria-label="导出或恢复备份"
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1223] px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-800/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
             >
               <QrCode className="h-4 w-4 text-sky-400" aria-hidden="true" />
-              <span>同步/备份</span>
+              <span>备份</span>
             </button>
 
             <button
@@ -253,6 +262,20 @@ export function SummaryHeader({
                 <Moon className="h-4 w-4 text-slate-600" aria-hidden="true" />
               )}
             </button>
+
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0E1223] px-2.5 py-1.5 text-xs text-slate-300">
+              <User className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              <span className="max-w-[96px] truncate font-medium">{userDisplayName}</span>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="退出登录 / 切换账号"
+                aria-label="退出登录"
+                className="ml-1 cursor-pointer rounded p-0.5 text-slate-400 transition-colors hover:bg-red-500/15 hover:text-red-400"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
 

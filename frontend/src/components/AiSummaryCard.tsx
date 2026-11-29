@@ -10,9 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { AiAnalysisSummary } from '../types/fund';
-
-const PASSCODE_STORAGE_KEY = 'fundpulse:import_passcode';
-const USER_KEY_STORAGE_KEY = 'fundpulse:user_gemini_key';
+import { STORAGE_KEYS, safeGetStorage, safeSetStorage } from '../utils/storage';
 
 interface AiSummaryCardProps {
   /** 用于重置内部状态的唯一标识（例如基金代码或复盘标识） */
@@ -37,10 +35,10 @@ export function AiSummaryCard({
   const [needAuth, setNeedAuth] = useState(false);
   const [authMode, setAuthMode] = useState<'passcode' | 'apikey'>('passcode');
   const [passcode, setPasscode] = useState(
-    () => window.localStorage.getItem(PASSCODE_STORAGE_KEY) ?? '',
+    () => safeGetStorage(STORAGE_KEYS.IMPORT_PASSCODE) ?? '',
   );
   const [userApiKey, setUserApiKey] = useState(
-    () => window.localStorage.getItem(USER_KEY_STORAGE_KEY) ?? '',
+    () => safeGetStorage(STORAGE_KEYS.USER_GEMINI_KEY) ?? '',
   );
 
   useEffect(() => {
@@ -65,10 +63,10 @@ export function AiSummaryCard({
         setSummary(res);
         setNeedAuth(false);
         if (effectivePass) {
-          window.localStorage.setItem(PASSCODE_STORAGE_KEY, effectivePass);
+          safeSetStorage(STORAGE_KEYS.IMPORT_PASSCODE, effectivePass);
         }
         if (effectiveKey) {
-          window.localStorage.setItem(USER_KEY_STORAGE_KEY, effectiveKey);
+          safeSetStorage(STORAGE_KEYS.USER_GEMINI_KEY, effectiveKey);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'AI 分析生成失败';

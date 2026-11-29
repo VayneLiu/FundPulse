@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, QrCode, Upload, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { WatchlistItem } from '../types/fund';
@@ -21,6 +21,22 @@ export function SyncModal({ open, items, onClose, onImport }: SyncModalProps) {
   const [jsonInput, setJsonInput] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [open, onClose]);
 
   const syncUrl = useMemo(() => {
     if (!open || items.length === 0) return '';
@@ -35,7 +51,8 @@ export function SyncModal({ open, items, onClose, onImport }: SyncModalProps) {
     try {
       await navigator.clipboard.writeText(syncUrl);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setImportError('复制失败，请手动选中链接复制');
     }
@@ -45,9 +62,13 @@ export function SyncModal({ open, items, onClose, onImport }: SyncModalProps) {
     const content = serializeWatchlistJson(items);
     const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate(),
+    ).padStart(2, '0')}`;
     const link = document.createElement('a');
     link.href = url;
-    link.download = `fundpulse-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `fundpulse-backup-${localDate}.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -249,6 +270,15 @@ export function HashImportConfirmModal({
   onConfirm,
   onCancel,
 }: HashImportConfirmModalProps) {
+  useEffect(() => {
+    if (!incoming) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [incoming, onCancel]);
+
   if (!incoming) return null;
 
   return (

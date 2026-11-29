@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
+  CalendarClock,
   CandlestickChart,
   ChevronLeft,
   Loader2,
+  MinusCircle,
   Pencil,
   Pin,
   PlusCircle,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import type {
   StockMarket,
   WatchlistItem,
 } from '../types/fund';
+import type { AipPlan, TradeRecord } from '../types/portfolio';
 import {
   computeFundMetrics,
   formatMoney,
@@ -34,15 +38,22 @@ import {
   trendTextClass,
 } from '../utils/calc';
 import { FundAttributionPanel } from './FundAttributionPanel';
-import { StockKlineModal } from './StockKlineModal';
+import { FundTradeHistoryCard } from './FundTradeHistoryCard';
+import type { TradeModalTab } from './TradeAndAipModal';
+
+const StockKlineModal = lazy(() =>
+  import('./StockKlineModal').then((m) => ({ default: m.StockKlineModal })),
+);
 
 interface FundDetailDrawerProps {
   code: string | null;
   item?: WatchlistItem;
   quote: FundQuote | undefined;
+  aipPlan?: AipPlan;
+  trades?: TradeRecord[];
   theme: ThemeMode;
   onClose: () => void;
-  onEdit?: (item: WatchlistItem) => void;
+  onOpenTrade?: (code: string, tab: TradeModalTab) => void;
   onTogglePin?: (code: string) => void;
   onRemove?: (code: string) => void;
 }
@@ -67,9 +78,11 @@ export function FundDetailDrawer({
   code,
   item,
   quote,
+  aipPlan,
+  trades,
   theme,
   onClose,
-  onEdit,
+  onOpenTrade,
   onTogglePin,
   onRemove,
 }: FundDetailDrawerProps) {
@@ -186,11 +199,11 @@ export function FundDetailDrawer({
                 <Pin className="h-4 w-4" aria-hidden="true" />
               </button>
             ) : null}
-            {item && onEdit ? (
+            {item && onOpenTrade ? (
               <button
                 type="button"
-                onClick={() => onEdit(item)}
-                aria-label="编辑持仓"
+                onClick={() => onOpenTrade(item.code, 'calibrate')}
+                aria-label="校准持仓份额与成本"
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-slate-800"
               >
                 <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -226,18 +239,30 @@ export function FundDetailDrawer({
               ) : null}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭详情抽屉"
-            className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {item && onOpenTrade ? (
+              <button
+                type="button"
+                onClick={() => onOpenTrade(item.code, 'calibrate')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                校准
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭详情抽屉"
+              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {/* 抽屉主体 */}
-        <div className="pb-safe flex-1 overflow-y-auto p-3.5 space-y-4 md:p-5 md:space-y-6">
+        <div className="pb-safe flex-1 overflow-y-auto p-3.5 space-y-4 md:p-5 md:space-y-5">
           {/* 手机端顶部基金行情 + 个人持仓一体摘要卡 */}
           <section className="mobile-surface rounded-2xl border border-slate-800 bg-[#0E1223] p-4 md:hidden">
             <div className="flex items-start justify-between gap-3">
@@ -292,20 +317,55 @@ export function FundDetailDrawer({
               ) : (
                 <div className="mt-3 flex items-center justify-between border-t border-slate-800/70 pt-2.5 text-xs">
                   <span className="text-slate-400">自选观察中（暂未持有）</span>
-                  {onEdit ? (
+                  {onOpenTrade ? (
                     <button
                       type="button"
-                      onClick={() => onEdit(item)}
+                      onClick={() => onOpenTrade(item.code, 'buy')}
                       className="inline-flex cursor-pointer items-center gap-1 font-medium text-sky-400"
                     >
                       <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      记录持仓
+                      记录加仓
                     </button>
                   ) : null}
                 </div>
               )
             ) : null}
           </section>
+
+          {/* 快捷交易与自动定投操作栏（手机端与桌面端通用） */}
+          {onOpenTrade ? (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenTrade(code, 'buy')}
+                className="mobile-surface inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 py-2.5 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/15"
+              >
+                <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                加仓买入
+              </button>
+              <button
+                type="button"
+                disabled={!item || item.shares <= 0}
+                onClick={() => onOpenTrade(code, 'sell')}
+                className="mobile-surface inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <MinusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                卖出减仓
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenTrade(code, 'aip')}
+                className={`mobile-surface inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition-colors ${
+                  aipPlan?.enabled
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/20'
+                    : 'border-slate-800 bg-[#0E1223] text-slate-200 hover:bg-slate-800/80'
+                }`}
+              >
+                <CalendarClock className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                {aipPlan?.enabled ? `定投 ¥${aipPlan.amount}` : '自动定投'}
+              </button>
+            </div>
+          ) : null}
 
           {/* 手机端 3 段原生切换 Tab（每屏只聚焦 1 个模块，无需长滑） */}
           <div className="mobile-surface grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-1 md:hidden">
@@ -342,8 +402,8 @@ export function FundDetailDrawer({
             </div>
           ) : (
             <>
-              {/* 模块 1：历史净值走势图 */}
-              <div className={mobileTab === 'chart' ? 'block' : 'hidden md:block'}>
+              {/* 模块 1：历史净值走势图 + 近期加减仓/定投成交流水 */}
+              <div className={mobileTab === 'chart' ? 'space-y-4 block' : 'hidden md:block md:space-y-5'}>
                 <section className="mobile-surface rounded-2xl border border-slate-800 bg-[#0E1223] p-4 md:rounded-xl">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -436,6 +496,8 @@ export function FundDetailDrawer({
                     </div>
                   )}
                 </section>
+
+                <FundTradeHistoryCard trades={trades ?? []} />
               </div>
 
               {/* 模块 2：今日涨跌归因与相关实时新闻 */}
@@ -557,14 +619,18 @@ export function FundDetailDrawer({
         </div>
       </aside>
 
-      {/* 股票分时 / K 线 / 资金流弹窗 */}
-      <StockKlineModal
-        stock={selectedStock}
-        holdings={detail?.holdings ?? []}
-        theme={theme}
-        onSelectStock={setSelectedStock}
-        onClose={() => setSelectedStock(null)}
-      />
+      {/* 股票分时 / K 线 / 资金流弹窗（点击重仓股后按需懒加载） */}
+      {selectedStock ? (
+        <Suspense fallback={null}>
+          <StockKlineModal
+            stock={selectedStock}
+            holdings={detail?.holdings ?? []}
+            theme={theme}
+            onSelectStock={setSelectedStock}
+            onClose={() => setSelectedStock(null)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
