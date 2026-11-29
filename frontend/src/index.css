@@ -293,6 +293,13 @@ html.light .text-\[\#4ADE80\] {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* PWA 全屏独立模式适配全面屏/刘海屏顶部状态栏安全区 */
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
 html.light .bg-indigo-500\/8 {
   background-color: rgba(99, 102, 241, 0.06) !important;
   border-color: rgba(99, 102, 241, 0.22) !important;

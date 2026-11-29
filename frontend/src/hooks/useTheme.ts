@@ -14,12 +14,15 @@ export function useTheme() {
 
   useEffect(() => {
     const root = document.documentElement;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (theme === 'light') {
       root.classList.remove('dark');
       root.classList.add('light');
+      themeMeta?.setAttribute('content', '#F3F5F9');
     } else {
       root.classList.remove('light');
       root.classList.add('dark');
+      themeMeta?.setAttribute('content', '#020617');
     }
     safeSetStorage(STORAGE_KEYS.THEME, theme);
   }, [theme]);

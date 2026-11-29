@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Download,
   Eye,
   Flame,
   ImagePlus,
@@ -12,7 +13,9 @@ import {
   Sun,
   User,
   Wallet,
+  X,
 } from 'lucide-react';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { QuotesBatchResponse } from '../types/fund';
 
@@ -52,7 +55,9 @@ export function MobileTopBar({
   onLogout,
 }: MobileTopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const { isStandalone, isIos, triggerInstall } = usePwaInstall();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -64,6 +69,23 @@ export function MobileTopBar({
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!installGuideOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInstallGuideOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [installGuideOpen]);
+
+  const handleInstallClick = async () => {
+    setMenuOpen(false);
+    const outcome = await triggerInstall();
+    if (outcome === 'guide') {
+      setInstallGuideOpen(true);
+    }
+  };
 
   const isTrading = meta?.market_status === 'trading';
   const confirmedCount = meta?.confirmed_count ?? 0;
@@ -162,6 +184,17 @@ export function MobileTopBar({
               导出/恢复备份
             </button>
 
+            {!isStandalone ? (
+              <button
+                type="button"
+                onClick={() => void handleInstallClick()}
+                className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-sky-300 transition-colors hover:bg-slate-800/60"
+              >
+                <Download className="h-4 w-4 text-sky-400" aria-hidden="true" />
+                安装到手机桌面
+              </button>
+            ) : null}
+
             <div className="my-1 border-t border-slate-800/70" />
 
             <button
@@ -199,6 +232,80 @@ export function MobileTopBar({
           </div>
         ) : null}
       </div>
+
+      {/* 不支持一键拉起安装提示时的极简手动引导浮层（iOS Safari / 部分国产浏览器） */}
+      {installGuideOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-4 backdrop-blur-sm sm:items-center"
+          onClick={() => setInstallGuideOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="安装 FundPulse 到手机桌面"
+            onClick={(e) => e.stopPropagation()}
+            className="mobile-surface w-full max-w-sm rounded-2xl border border-slate-800 bg-[#0E1223] p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/icons/icon-192.png"
+                  alt="FundPulse 图标"
+                  className="h-10 w-10 rounded-xl"
+                />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-50">添加到手机桌面</h3>
+                  <p className="text-[11px] text-slate-400">全屏无地址栏，随时一键打开</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInstallGuideOpen(false)}
+                aria-label="关闭引导"
+                className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <ol className="mt-4 space-y-2.5 text-xs leading-relaxed text-slate-300">
+              {isIos ? (
+                <>
+                  <li>
+                    1. 请确认当前使用的是苹果自带 <strong className="text-slate-100">Safari 浏览器</strong>
+                    ；
+                  </li>
+                  <li>
+                    2. 点击底部工具栏中间的 <strong className="text-sky-400">「分享」</strong> 按钮；
+                  </li>
+                  <li>
+                    3. 向下滑动并点击 <strong className="text-sky-400">「添加到主屏幕」</strong> 即可。
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    1. 点击浏览器右上角或底部的 <strong className="text-sky-400">「菜单（⋮ / ≡）」</strong>；
+                  </li>
+                  <li>
+                    2. 选择 <strong className="text-sky-400">「安装应用」</strong> 或{' '}
+                    <strong className="text-sky-400">「添加到主屏幕 / 桌面」</strong>；
+                  </li>
+                  <li>3. 建议使用 Chrome 或 Edge 浏览器，可获得最佳全屏应用体验。</li>
+                </>
+              )}
+            </ol>
+
+            <button
+              type="button"
+              onClick={() => setInstallGuideOpen(false)}
+              className="mt-4 w-full cursor-pointer rounded-xl bg-sky-500 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400"
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
