@@ -569,7 +569,7 @@ class FundProvider:
 
         batch_key = f"batch:{','.join(sorted(codes))}:{market_status}:{expected_nav_date_str}"
         if force_refresh:
-            await self._cache.delete(batch_key)
+            self._cache.delete(batch_key)
 
         async def _load_quotes() -> list[FundQuote]:
             # 先轻量并发拉取批量估值与 pingzhongdata；晚间公布窗口或手动刷新额外并发拉取 FundMNFInfo

@@ -790,6 +790,11 @@ async def test_evening_settlement_dual_channel_and_accurate_nav_change():
             provider = FundProvider(client=client, cache=AsyncTTLCache())
             with patch("backend.app.services.fund_provider.now_shanghai", return_value=evening_now):
                 batch = await provider.fetch_batch_quotes(["161725", "110022"])
+                # 验证 force_refresh=True 穿透缓存正常工作
+                batch_refreshed = await provider.fetch_batch_quotes(
+                    ["161725", "110022"], force_refresh=True
+                )
+                assert batch_refreshed.confirmed_count == 2
 
     assert batch.market_status == "after_hours_settlement"
     assert batch.confirmed_count == 2
