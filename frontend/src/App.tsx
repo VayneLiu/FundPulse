@@ -389,6 +389,7 @@ function AuthenticatedDashboard({
             <Suspense fallback={null}>
               <MarketOverviewContent
                 active={mobileTab === 'market'}
+                theme={theme}
                 refreshTick={mobileMarketTick}
               />
             </Suspense>
@@ -511,6 +512,7 @@ function AuthenticatedDashboard({
         <Suspense fallback={null}>
           <MarketOverviewDrawer
             open={marketOverviewOpen}
+            theme={theme}
             onClose={() => setMarketOverviewOpen(false)}
           />
         </Suspense>

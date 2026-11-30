@@ -12,6 +12,11 @@ from backend.app.services.market_overview import (
     parse_sina_sectors,
     parse_tencent_indices,
 )
+from backend.app.services.stock_quotes import (
+    normalize_secid,
+    secid_to_tencent_code,
+    secid_to_tencent_kline_code,
+)
 
 SAMPLE_TENCENT_TEXT = (
     'v_sh000001="1~上证指数~000001~3606.49~3476.88~3482.38~634626966~0~0~0.00'
@@ -232,3 +237,18 @@ async def test_fetch_market_overview_end_to_end_and_router() -> None:
         body = resp.json()
         assert body["summary"]["a_total_turnover"] == pytest.approx(2_000_000_000_000.0)
         assert len(body["indices"]) == 13
+
+
+def test_global_index_secid_mapping_for_kline_and_intraday() -> None:
+    """验证 A 股/港股/美股全部指数代码均可正常进入分时与 K 线接口"""
+    assert normalize_secid("1.000001") == ("1.000001", "A", "000001")
+    assert normalize_secid("100.hsi") == ("100.HSI", "HK", "HSI")
+    assert normalize_secid("124.HSTECH") == ("124.HSTECH", "HK", "HSTECH")
+    assert normalize_secid("100.NDX100") == ("100.NDX100", "US", "NDX100")
+    assert normalize_secid("100.SPX") == ("100.SPX", "US", "SPX")
+
+    assert secid_to_tencent_code("100.NDX100") == ("usNDX", "US", "NDX100")
+    assert secid_to_tencent_kline_code("100.NDX100") == "usNDX"
+    assert secid_to_tencent_kline_code("100.HSI") == "hkHSI"
+    assert secid_to_tencent_kline_code("100.SPX") == "usINX"
+

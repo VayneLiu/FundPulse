@@ -17,6 +17,9 @@ interface StockKlineModalProps {
   stock: HoldingStock | null;
   holdings: HoldingStock[];
   theme: ThemeMode;
+  priceLabel?: string;
+  switcherLabel?: string;
+  headerExtra?: React.ReactNode;
   onSelectStock: (stock: HoldingStock) => void;
   onClose: () => void;
 }
@@ -69,6 +72,9 @@ export function StockKlineModal({
   stock,
   holdings,
   theme,
+  priceLabel = '最新价',
+  switcherLabel = '快捷切换同基金重仓股',
+  headerExtra,
   onSelectStock,
   onClose,
 }: StockKlineModalProps) {
@@ -870,13 +876,15 @@ export function StockKlineModal({
                 {intradayData?.name || klineData?.name || stock.name}
               </h3>
               <span className="font-mono-num text-xs text-slate-400">{stock.code}</span>
-              <span className="rounded bg-slate-800/80 px-1.5 py-0.5 font-mono-num text-[11px] text-amber-300">
-                持仓 {stock.weight_pct.toFixed(2)}%
-              </span>
+              {stock.weight_pct > 0 ? (
+                <span className="rounded bg-slate-800/80 px-1.5 py-0.5 font-mono-num text-[11px] text-amber-300">
+                  持仓 {stock.weight_pct.toFixed(2)}%
+                </span>
+              ) : null}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-3 font-mono-num text-xs">
               <span className="text-slate-400">
-                最新价{' '}
+                {priceLabel}{' '}
                 <strong className="text-sm text-slate-100">
                   {formatPrice(displayPrice, stock.market)}
                 </strong>
@@ -918,8 +926,10 @@ export function StockKlineModal({
           </div>
         </div>
 
-        {/* 主体内容区：行情主图 + 实时资金流向面板 + 重仓股切换条 */}
+        {/* 主体内容区：可选扩展指标卡 + 行情主图 + 实时资金流向面板 + 快捷切换条 */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+          {headerExtra ? <div className="mb-3.5">{headerExtra}</div> : null}
+
           {tab === 'intraday' ? renderIntradayChart() : renderKlineChart()}
 
           {/* 实时资金流入流出面板（分时与 K 线视图均可见） */}
@@ -930,12 +940,10 @@ export function StockKlineModal({
             theme={theme}
           />
 
-          {/* 同基金前十大重仓股快捷切换栏 */}
+          {/* 底部快捷切换栏（同基金重仓股 / 全球主要指数） */}
           {holdings.length > 1 ? (
             <div className="mt-4">
-              <div className="mb-2 text-[11px] font-medium text-slate-400">
-                快捷切换同基金重仓股
-              </div>
+              <div className="mb-2 text-[11px] font-medium text-slate-400">{switcherLabel}</div>
               <div className="flex flex-wrap gap-1.5">
                 {holdings.map((item) => {
                   const isCurrent = item.secid === stock.secid && item.code === stock.code;

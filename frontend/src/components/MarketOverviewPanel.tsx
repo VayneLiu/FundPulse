@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
+  CandlestickChart,
   ChevronDown,
   ChevronUp,
   Globe,
@@ -10,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { useMarketOverview } from '../hooks/useMarketOverview';
+import type { ThemeMode } from '../hooks/useTheme';
+import type { HoldingStock } from '../types/fund';
 import type {
   MarketIndexQuote,
   MarketRegion,
@@ -17,6 +20,10 @@ import type {
   SectorCategory,
 } from '../types/market';
 import { formatPercent, trendTextClass } from '../utils/calc';
+
+const StockKlineModal = lazy(() =>
+  import('./StockKlineModal').then((m) => ({ default: m.StockKlineModal })),
+);
 
 type RegionFilter = 'ALL' | MarketRegion;
 type SectorSortMode = 'change_desc' | 'change_asc' | 'flow_desc' | 'flow_asc';
@@ -74,19 +81,47 @@ function formatIndexPrice(value: number | null): string {
   return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-interface IndexCardProps {
-  index: MarketIndexQuote;
+function indexToStock(idx: MarketIndexQuote): HoldingStock {
+  return {
+    code: idx.code,
+    name: idx.name,
+    market: idx.region,
+    secid: idx.secid,
+    weight_pct: 0,
+    price: idx.price,
+    change_pct: idx.change_pct,
+  };
 }
 
-function IndexCard({ index }: IndexCardProps) {
+interface IndexCardProps {
+  index: MarketIndexQuote;
+  onSelect: (index: MarketIndexQuote) => void;
+}
+
+/** 极简指数卡片：只聚焦名称、点位、涨跌幅与涨跌额；量能、K 线与资金流收进详情弹窗 */
+function IndexCard({ index, onSelect }: IndexCardProps) {
   const badge = REGION_BADGE[index.region];
   const changeSign =
     index.change !== null ? `${index.change > 0 ? '+' : ''}${index.change.toFixed(2)}` : '--';
 
   return (
-    <div className="mobile-surface flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0E1223] p-3.5 md:rounded-xl">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(index)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(index);
+        }
+      }}
+      title={`点击查看 ${index.name} 分时图、K 线、成交量与资金流向`}
+      className="mobile-surface group flex cursor-pointer flex-col justify-between rounded-2xl border border-slate-800 bg-[#0E1223] px-3.5 py-3 transition-all hover:border-sky-500/45 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-sky-400 md:rounded-xl"
+    >
       <div className="flex items-center justify-between gap-1.5">
-        <span className="truncate text-[13px] font-semibold text-slate-100">{index.name}</span>
+        <span className="truncate text-[13px] font-semibold text-slate-100 transition-colors group-hover:text-sky-300">
+          {index.name}
+        </span>
         <span
           className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}
         >
@@ -94,70 +129,112 @@ function IndexCard({ index }: IndexCardProps) {
         </span>
       </div>
 
-      <div className="mt-2 flex items-baseline justify-between gap-2">
-        <span
-          className={`font-mono-num text-[17px] font-bold tracking-tight ${trendTextClass(
-            index.change_pct,
-          )}`}
-        >
-          {formatIndexPrice(index.price)}
-        </span>
-        <span
-          className={`font-mono-num text-xs font-semibold ${trendTextClass(index.change_pct)}`}
-        >
+      <div
+        className={`mt-2 font-mono-num text-[18px] font-bold leading-tight tracking-tight ${trendTextClass(
+          index.change_pct,
+        )}`}
+      >
+        {formatIndexPrice(index.price)}
+      </div>
+
+      <div className="mt-1 flex items-center justify-between font-mono-num text-[11.5px]">
+        <span className={`font-semibold ${trendTextClass(index.change_pct)}`}>
           {formatPercent(index.change_pct)}
         </span>
+        <span className="text-slate-400">{changeSign}</span>
       </div>
+    </div>
+  );
+}
 
-      <div className="mt-1 flex items-center justify-between font-mono-num text-[11px] text-slate-400">
-        <span>{changeSign}</span>
-        <span>
-          {index.turnover !== null
-            ? `额 ${formatCompactAmount(index.turnover, { currency: index.currency })}`
-            : index.volume !== null
-              ? `量 ${formatCompactVolume(index.volume, index.volume_unit)}`
-              : '--'}
-        </span>
-      </div>
-
-      {index.region === 'A' ? (
-        <div className="mt-2 flex items-center justify-between border-t border-slate-800/60 pt-1.5 font-mono-num text-[10.5px]">
-          <span className="text-slate-500">
-            {index.volume !== null ? `量 ${formatCompactVolume(index.volume, index.volume_unit)}` : '主力资金'}
-          </span>
-          {index.main_net_inflow !== null ? (
-            <span className={`font-medium ${trendTextClass(index.main_net_inflow)}`}>
-              主力 {formatCompactAmount(index.main_net_inflow, { signed: true })}
-            </span>
-          ) : (
-            <span className="text-slate-500">主力 --</span>
-          )}
+/** 指数详情弹窗顶部的量能、成交额、主力资金与涨跌家数指标条 */
+function IndexDetailMetricsStrip({ index }: { index: MarketIndexQuote }) {
+  const hasBreadth = index.up_count !== null && index.down_count !== null;
+  return (
+    <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-[#0E1223] p-3 text-xs sm:grid-cols-4">
+      <div>
+        <div className="text-[11px] text-slate-400">成交额</div>
+        <div className="mt-0.5 font-mono-num font-semibold text-slate-100">
+          {formatCompactAmount(index.turnover, { currency: index.currency })}
         </div>
-      ) : null}
+      </div>
+      <div>
+        <div className="text-[11px] text-slate-400">成交量</div>
+        <div className="mt-0.5 font-mono-num font-semibold text-slate-100">
+          {formatCompactVolume(index.volume, index.volume_unit)}
+        </div>
+      </div>
+      <div>
+        <div className="text-[11px] text-slate-400">主力净流入</div>
+        <div
+          className={`mt-0.5 font-mono-num font-semibold ${trendTextClass(index.main_net_inflow)}`}
+        >
+          {formatCompactAmount(index.main_net_inflow, { signed: true })}
+          {index.main_net_ratio !== null ? (
+            <span className="ml-1 text-[10px] opacity-80">
+              ({index.main_net_ratio > 0 ? '+' : ''}
+              {index.main_net_ratio.toFixed(1)}%)
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div>
+        <div className="text-[11px] text-slate-400">{hasBreadth ? '成分涨跌' : '昨收点位'}</div>
+        {hasBreadth ? (
+          <div className="mt-0.5 font-mono-num font-semibold">
+            <span className="text-[#EF4444]">{index.up_count}涨</span>
+            <span className="mx-1 text-slate-500">/</span>
+            <span className="text-[#22C55E]">{index.down_count}跌</span>
+          </div>
+        ) : (
+          <div className="mt-0.5 font-mono-num font-semibold text-slate-200">
+            {formatIndexPrice(index.prev_close)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 interface MarketOverviewContentProps {
   active: boolean;
+  theme: ThemeMode;
   refreshTick?: number;
+  onIndexModalOpenChange?: (open: boolean) => void;
 }
 
 export function MarketOverviewContent({
   active,
+  theme,
   refreshTick = 0,
+  onIndexModalOpenChange,
 }: MarketOverviewContentProps) {
   const { data, loading, error, refresh } = useMarketOverview(active, refreshTick);
   const [regionFilter, setRegionFilter] = useState<RegionFilter>('ALL');
   const [sectorCategory, setSectorCategory] = useState<SectorCategory>('industry');
   const [sectorSort, setSectorSort] = useState<SectorSortMode>('change_desc');
   const [expandedSectors, setExpandedSectors] = useState(false);
+  const [selectedSecid, setSelectedSecid] = useState<string | null>(null);
+
+  useEffect(() => {
+    onIndexModalOpenChange?.(Boolean(selectedSecid));
+  }, [selectedSecid, onIndexModalOpenChange]);
+
+  const allIndices = useMemo(() => data?.indices ?? [], [data?.indices]);
+  const allIndexStocks = useMemo(() => allIndices.map(indexToStock), [allIndices]);
+  const selectedIndex = useMemo(
+    () => (selectedSecid ? allIndices.find((x) => x.secid === selectedSecid) ?? null : null),
+    [selectedSecid, allIndices],
+  );
+  const selectedStock = useMemo(
+    () => (selectedIndex ? indexToStock(selectedIndex) : null),
+    [selectedIndex],
+  );
 
   const filteredIndices = useMemo(() => {
-    const list = data?.indices ?? [];
-    if (regionFilter === 'ALL') return list;
-    return list.filter((x) => x.region === regionFilter);
-  }, [data?.indices, regionFilter]);
+    if (regionFilter === 'ALL') return allIndices;
+    return allIndices.filter((x) => x.region === regionFilter);
+  }, [allIndices, regionFilter]);
 
   const sortedSectors = useMemo(() => {
     const raw: MarketSectorQuote[] =
@@ -288,13 +365,19 @@ export function MarketOverviewContent({
         </section>
       ) : null}
 
-      {/* 区块 2：A 股 / 港股 / 美股全球核心指数 */}
+      {/* 区块 2：A 股 / 港股 / 美股全球核心指数（精简卡片，点击看分时/K 线/量能/资金流） */}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-100">
-            <Globe className="h-4 w-4 text-sky-400" aria-hidden="true" />
-            全球核心指数
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+              <Globe className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              全球核心指数
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+              <CandlestickChart className="h-3 w-3" aria-hidden="true" />
+              点击看分时 / K 线
+            </span>
+          </div>
           <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
             {REGION_TABS.map((tab) => (
               <button
@@ -315,7 +398,7 @@ export function MarketOverviewContent({
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {filteredIndices.map((idx) => (
-            <IndexCard key={idx.secid} index={idx} />
+            <IndexCard key={idx.secid} index={idx} onSelect={(q) => setSelectedSecid(q.secid)} />
           ))}
         </div>
       </section>
@@ -384,7 +467,9 @@ export function MarketOverviewContent({
             {visibleSectors.map((sec) => {
               const flowVal = sec.main_net_inflow;
               const barPct =
-                flowVal !== null ? Math.min(100, Math.round((Math.abs(flowVal) / maxAbsFlow) * 100)) : 0;
+                flowVal !== null
+                  ? Math.min(100, Math.round((Math.abs(flowVal) / maxAbsFlow) * 100))
+                  : 0;
               const isFlowPositive = (flowVal ?? 0) >= 0;
 
               return (
@@ -483,27 +568,45 @@ export function MarketOverviewContent({
           </button>
         ) : null}
       </section>
+
+      {/* 指数详情弹窗：分时图、日/周/月 K 线、成交量/额与主力拆单资金流 */}
+      {selectedStock && selectedIndex ? (
+        <Suspense fallback={null}>
+          <StockKlineModal
+            stock={selectedStock}
+            holdings={allIndexStocks}
+            theme={theme}
+            priceLabel="最新点位"
+            switcherLabel="快捷切换全球主要指数"
+            headerExtra={<IndexDetailMetricsStrip index={selectedIndex} />}
+            onSelectStock={(next) => setSelectedSecid(next.secid)}
+            onClose={() => setSelectedSecid(null)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
 
 interface MarketOverviewDrawerProps {
   open: boolean;
+  theme: ThemeMode;
   onClose: () => void;
 }
 
 /** 桌面端宽屏抽屉入口，与「今日复盘」抽屉保持一致交互体验 */
-export function MarketOverviewDrawer({ open, onClose }: MarketOverviewDrawerProps) {
+export function MarketOverviewDrawer({ open, theme, onClose }: MarketOverviewDrawerProps) {
   const [tick, setTick] = useState(0);
+  const [childModalOpen, setChildModalOpen] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || childModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, childModalOpen, onClose]);
 
   if (!open) return null;
 
@@ -526,7 +629,9 @@ export function MarketOverviewDrawer({ open, onClose }: MarketOverviewDrawerProp
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-50">全球指数与板块资金流</h2>
-              <p className="text-xs text-slate-400">A 股 · 港股 · 美股主要指数、量能及行业/概念主力流向</p>
+              <p className="text-xs text-slate-400">
+                点击任意指数可查看分时图、日/周/月 K 线、成交量与资金流向
+              </p>
             </div>
           </div>
 
@@ -552,7 +657,12 @@ export function MarketOverviewDrawer({ open, onClose }: MarketOverviewDrawerProp
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
-          <MarketOverviewContent active={open} refreshTick={tick} />
+          <MarketOverviewContent
+            active={open}
+            theme={theme}
+            refreshTick={tick}
+            onIndexModalOpenChange={setChildModalOpen}
+          />
         </div>
       </aside>
     </div>

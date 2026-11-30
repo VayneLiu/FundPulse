@@ -56,14 +56,30 @@ class StockQuote:
     change_pct: float
 
 
+# 全球主要港美股指数的东方财富 secid -> (腾讯代码, 市场, 纯代码) 映射
+GLOBAL_INDEX_META: dict[str, tuple[str, StockMarket, str]] = {
+    "100.HSI": ("hkHSI", "HK", "HSI"),
+    "124.HSTECH": ("hkHSTECH", "HK", "HSTECH"),
+    "100.HSCEI": ("hkHSCEI", "HK", "HSCEI"),
+    "100.NDX100": ("usNDX", "US", "NDX100"),
+    "100.NDX": ("usIXIC", "US", "IXIC"),
+    "100.SPX": ("usINX", "US", "SPX"),
+    "100.DJIA": ("usDJI", "US", "DJIA"),
+}
+
+
 def secid_to_tencent_code(secid: str) -> tuple[str, StockMarket, str] | None:
     """
-    将东方财富统一代码（如 1.600519 / 0.000333 / 116.00700 / 105.NVDA）
+    将东方财富统一代码（如 1.600519 / 0.000333 / 116.00700 / 105.NVDA / 100.NDX100）
     或纯股票代码转换为腾讯行情代码及市场标识。
     """
     raw = secid.strip()
     if not raw:
         return None
+
+    upper_raw = raw.upper()
+    if upper_raw in GLOBAL_INDEX_META:
+        return GLOBAL_INDEX_META[upper_raw]
 
     if "." in raw:
         prefix, code = raw.split(".", 1)
@@ -100,10 +116,15 @@ def secid_to_tencent_code(secid: str) -> tuple[str, StockMarket, str] | None:
 
 
 def normalize_secid(secid: str) -> tuple[str, StockMarket, str] | None:
-    """规范化东方财富统一股票代码（secid），返回 (secid, market, pure_code)"""
+    """规范化东方财富统一股票或全球指数代码（secid），返回 (secid, market, pure_code)"""
     raw = secid.strip()
     if not raw:
         return None
+
+    upper_raw = raw.upper()
+    if upper_raw in GLOBAL_INDEX_META:
+        _, market, pure_code = GLOBAL_INDEX_META[upper_raw]
+        return upper_raw, market, pure_code
 
     if "." in raw:
         prefix, code = raw.split(".", 1)
@@ -135,7 +156,10 @@ def normalize_secid(secid: str) -> tuple[str, StockMarket, str] | None:
 
 
 def secid_to_tencent_kline_code(secid: str) -> str | None:
-    """将统一代码转为腾讯前复权 K 线代码（美股自动补齐 .OQ / .N / .AM 后缀）"""
+    """将统一代码转为腾讯前复权 K 线代码（美股个股自动补齐 .OQ / .N / .AM 后缀，指数直通）"""
+    upper_raw = secid.strip().upper()
+    if upper_raw in GLOBAL_INDEX_META:
+        return GLOBAL_INDEX_META[upper_raw][0]
     conv = secid_to_tencent_code(secid)
     if conv is None:
         return None
