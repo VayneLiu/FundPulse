@@ -9,7 +9,7 @@ MORNING_OPEN = time(9, 30)
 MORNING_CLOSE = time(11, 30)
 AFTERNOON_OPEN = time(13, 0)
 AFTERNOON_CLOSE = time(15, 5)  # 延迟 5 分钟收尾，覆盖尾盘最后一帧估值
-SETTLEMENT_START = time(19, 0)
+SETTLEMENT_START = time(18, 0)  # 18:00 起部分债基/黄金/指数基金即陆续公布正式净值
 SETTLEMENT_END = time(23, 30)
 
 MARKET_LABELS: dict[MarketStatus, str] = {

@@ -39,6 +39,7 @@ VALUATION_URLS = (
     "https://fundcomapi.tiantianfunds.com/mm/newCore/FundValuationLast",
     "https://fundcomapi.eastmoney.com/mm/newCore/FundValuationLast",
 )
+MNF_OFFICIAL_NAV_URL = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo"
 SEARCH_URL = "https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx"
 PINGZHONG_URL = "https://fund.eastmoney.com/pingzhongdata/{code}.js"
 HOLDINGS_URL = "http://fundf10.eastmoney.com/FundArchivesDatas.aspx"
@@ -195,6 +196,63 @@ def parse_jjcc_holdings(text: str) -> tuple[str | None, list[RawHolding]]:
     return report_date, holdings[:10]
 
 
+def _safe_float(raw: object) -> float | None:
+    if raw in (None, "", "--"):
+        return None
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+        return val if val == val else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _date_diff_days(newer_ymd: str, older_ymd: str) -> int | None:
+    try:
+        d1 = datetime.strptime(newer_ymd[:10], "%Y-%m-%d").date()
+        d2 = datetime.strptime(older_ymd[:10], "%Y-%m-%d").date()
+        return (d1 - d2).days
+    except ValueError:
+        return None
+
+
+def _resolve_nav_change_pct(
+    nav: float | None,
+    nav_date: str | None,
+    raw_nav_change_pct: float | None,
+    meta: RawFundMeta | None,
+) -> float | None:
+    """
+    严格按 nav_date 对齐官方真实日涨跌幅，防止晚间刚出新净值时串用上一交易日的涨跌幅：
+    1. 优先采用双通道实时接口返回的 NAVCHGRT；
+    2. 仅当 pingzhongdata 最新日期与 nav_date 一致时，直接采用其 latest_nav_change_pct；
+    3. 若历史序列存在相邻上一交易日（<= 15 天内）正式净值，由 (nav / prev_nav - 1) * 100 精确反算；
+    4. 其他情况安全回退至已知官方涨跌幅。
+    """
+    if raw_nav_change_pct is not None:
+        return round(raw_nav_change_pct, 2)
+
+    if (
+        meta
+        and nav_date
+        and meta.latest_nav_date == nav_date
+        and meta.latest_nav_change_pct is not None
+    ):
+        return round(meta.latest_nav_change_pct, 2)
+
+    if nav is not None and nav > 0 and nav_date and meta and meta.nav_history:
+        for pt in reversed(meta.nav_history):
+            if pt.date < nav_date and pt.nav > 0:
+                gap = _date_diff_days(nav_date, pt.date)
+                if gap is not None and 1 <= gap <= 15:
+                    return round((nav / pt.nav - 1.0) * 100.0, 2)
+                break
+
+    if meta and meta.latest_nav_change_pct is not None:
+        return round(meta.latest_nav_change_pct, 2)
+
+    return None
+
+
 def _is_holdings_report_stale(report_date: str | None, current_dt: datetime) -> bool:
     """判断重仓季报是否已过期超过 18 个月（如联接基金残留多年以前的零星旧股票持仓）"""
     if not report_date:
@@ -325,7 +383,7 @@ class FundProvider:
         async def _fetch_chunk(chunk: list[str]) -> dict[str, dict[str, object]]:
             params = {
                 "FCODES": ",".join(chunk),
-                "FIELDS": "FCODE,SHORTNAME,GSZZL,GZTIME,GSZ,NAV,PDATE",
+                "FIELDS": "FCODE,SHORTNAME,GSZZL,GZTIME,GSZ,NAV,PDATE,NAVCHGRT",
             }
             for url in VALUATION_URLS:
                 try:
@@ -341,6 +399,44 @@ class FundProvider:
             return {}
 
         chunks = [codes[i : i + 10] for i in range(0, len(codes), 10)]
+        chunk_results = await asyncio.gather(*(_fetch_chunk(c) for c in chunks))
+        merged: dict[str, dict[str, object]] = {}
+        for part in chunk_results:
+            merged.update(part)
+        return merged
+
+    async def _fetch_mnf_official_navs(self, codes: list[str]) -> dict[str, dict[str, object]]:
+        """
+        天天基金移动端批量官方净值接口（晚间公布正式净值通常最快）：
+        用于晚间净值公布窗口与 FundValuationLast 双通道竞速，按 PDATE 择新合并。
+        """
+        if not codes:
+            return {}
+
+        async def _fetch_chunk(chunk: list[str]) -> dict[str, dict[str, object]]:
+            params = {
+                "pageIndex": "1",
+                "pageSize": str(len(chunk)),
+                "plat": "Android",
+                "appType": "ttjj",
+                "product": "EFund",
+                "Version": "1",
+                "deviceid": "fundpulse",
+                "Fcodes": ",".join(chunk),
+            }
+            try:
+                async with self._sem:
+                    resp = await self._client.get(
+                        MNF_OFFICIAL_NAV_URL, params=params, headers=COMMON_HEADERS
+                    )
+                resp.raise_for_status()
+                body = resp.json()
+                rows = body.get("Datas") or []
+                return {str(row["FCODE"]): row for row in rows if row.get("FCODE")}
+            except (httpx.HTTPError, OSError, ValueError, KeyError):
+                return {}
+
+        chunks = [codes[i : i + 25] for i in range(0, len(codes), 25)]
         chunk_results = await asyncio.gather(*(_fetch_chunk(c) for c in chunks))
         merged: dict[str, dict[str, object]] = {}
         for part in chunk_results:
@@ -440,19 +536,25 @@ class FundProvider:
             holdings=holdings,
         )
 
-    async def fetch_batch_quotes(self, codes: list[str]) -> QuotesBatchResponse:
-        """批量获取基金四态估值快照（带缓存与重仓股兜底估算）"""
+    async def fetch_batch_quotes(
+        self,
+        codes: list[str],
+        *,
+        force_refresh: bool = False,
+    ) -> QuotesBatchResponse:
+        """批量获取基金四态估值快照（带缓存、晚间双通道实际净值竞速与重仓股兜底估算）"""
         current_dt = now_shanghai()
         today_str = current_dt.strftime("%Y-%m-%d")
         intraday_active = is_intraday_session_active(current_dt)
         expected_nav_date_str = latest_expected_nav_date(current_dt).strftime("%Y-%m-%d")
         market_status = get_market_status(current_dt)
         market_label = get_market_label(market_status)
-        cache_ttl = (
-            settings.quote_cache_ttl_trading
-            if market_status == "trading"
-            else settings.quote_cache_ttl_closed
-        )
+        if market_status == "trading":
+            cache_ttl = settings.quote_cache_ttl_trading
+        elif market_status == "after_hours_settlement":
+            cache_ttl = settings.quote_cache_ttl_settlement
+        else:
+            cache_ttl = settings.quote_cache_ttl_closed
 
         if not codes:
             return QuotesBatchResponse(
@@ -466,16 +568,66 @@ class FundProvider:
             )
 
         batch_key = f"batch:{','.join(sorted(codes))}:{market_status}:{expected_nav_date_str}"
+        if force_refresh:
+            await self._cache.delete(batch_key)
 
         async def _load_quotes() -> list[FundQuote]:
-            # 先轻量并发拉取批量估值与 pingzhongdata（不提前拉沉重的 jjcc 重仓表格）
-            val_map, meta_list = await asyncio.gather(
-                self._fetch_valuation_last(codes),
-                asyncio.gather(
-                    *(self._get_fund_meta(c, include_holdings=False) for c in codes),
-                    return_exceptions=True,
-                ),
-            )
+            # 先轻量并发拉取批量估值与 pingzhongdata；晚间公布窗口或手动刷新额外并发拉取 FundMNFInfo
+            fetch_mnf = market_status == "after_hours_settlement" or force_refresh
+            if fetch_mnf:
+                val_map, mnf_map, meta_list = await asyncio.gather(
+                    self._fetch_valuation_last(codes),
+                    self._fetch_mnf_official_navs(codes),
+                    asyncio.gather(
+                        *(self._get_fund_meta(c, include_holdings=False) for c in codes),
+                        return_exceptions=True,
+                    ),
+                )
+            else:
+                val_map, meta_list = await asyncio.gather(
+                    self._fetch_valuation_last(codes),
+                    asyncio.gather(
+                        *(self._get_fund_meta(c, include_holdings=False) for c in codes),
+                        return_exceptions=True,
+                    ),
+                )
+                mnf_map = {}
+
+            # 合并双通道官方净值：若 FundMNFInfo 返回了更新日期的净值或补齐了 NAVCHGRT 则择新覆盖
+            if mnf_map:
+                for code, mnf_row in mnf_map.items():
+                    mnf_pdate = str(mnf_row.get("PDATE") or "").strip()[:10]
+                    mnf_nav = _safe_float(mnf_row.get("NAV"))
+                    mnf_chg = _safe_float(mnf_row.get("NAVCHGRT"))
+                    if not mnf_pdate or mnf_nav is None:
+                        continue
+                    cur = val_map.get(code)
+                    if cur is None:
+                        val_map[code] = {
+                            "FCODE": code,
+                            "SHORTNAME": mnf_row.get("SHORTNAME"),
+                            "NAV": mnf_nav,
+                            "PDATE": mnf_pdate,
+                            "NAVCHGRT": mnf_chg,
+                        }
+                        continue
+                    cur_pdate = str(cur.get("PDATE") or "").strip()[:10]
+                    if not cur_pdate or mnf_pdate > cur_pdate:
+                        merged_row = dict(cur)
+                        merged_row["NAV"] = mnf_nav
+                        merged_row["PDATE"] = mnf_pdate
+                        if mnf_chg is not None:
+                            merged_row["NAVCHGRT"] = mnf_chg
+                        val_map[code] = merged_row
+                    elif (
+                        mnf_pdate == cur_pdate
+                        and _safe_float(cur.get("NAVCHGRT")) is None
+                        and mnf_chg is not None
+                    ):
+                        merged_row = dict(cur)
+                        merged_row["NAVCHGRT"] = mnf_chg
+                        val_map[code] = merged_row
+
             meta_map: dict[str, RawFundMeta] = {}
             for code, meta in zip(codes, meta_list, strict=True):
                 if isinstance(meta, RawFundMeta):
@@ -544,24 +696,30 @@ class FundProvider:
 
                 name = str(val.get("SHORTNAME") or (meta.name if meta else code))
                 fund_type = self._known_types.get(code, "")
-                raw_nav = val.get("NAV")
+                raw_nav = _safe_float(val.get("NAV"))
                 nav = (
-                    round(float(raw_nav), 4)
-                    if raw_nav not in (None, "")
+                    round(raw_nav, 4)
+                    if raw_nav is not None
                     else (meta.latest_nav if meta else None)
                 )
                 nav_date = (
-                    str(val.get("PDATE"))
+                    str(val.get("PDATE")).strip()[:10]
                     if val.get("PDATE")
                     else (meta.latest_nav_date if meta else None)
                 )
-                nav_change_pct = meta.latest_nav_change_pct if meta else None
+                raw_nav_chg = _safe_float(val.get("NAVCHGRT"))
+                nav_change_pct = _resolve_nav_change_pct(nav, nav_date, raw_nav_chg, meta)
                 base_sparkline = (
                     [pt.nav for pt in meta.nav_history[-20:]] if meta and meta.nav_history else []
                 )
 
                 # 优先级 1：非交易日或当日正式净值已更新 -> 严格以正式净值展示，绝不重复计息
                 if nav is not None and nav_date and nav_date >= expected_nav_date_str:
+                    confirmed_spark = base_sparkline
+                    if base_sparkline and meta and meta.latest_nav_date:
+                        gap = _date_diff_days(nav_date, meta.latest_nav_date)
+                        if gap is not None and 1 <= gap <= 15:
+                            confirmed_spark = [*base_sparkline[-19:], nav]
                     quotes.append(
                         FundQuote(
                             code=code,
@@ -572,10 +730,10 @@ class FundProvider:
                             nav_change_pct=nav_change_pct,
                             estimated_nav=nav,
                             estimated_change_pct=nav_change_pct,
-                            estimate_time=f"{nav_date} 净值已更新",
+                            estimate_time=f"{nav_date} 已获取实际收益",
                             source="confirmed",
                             holdings_report_date=meta.holdings_report_date if meta else None,
-                            sparkline=base_sparkline,
+                            sparkline=confirmed_spark,
                         )
                     )
                     continue

@@ -305,6 +305,9 @@ def test_api_health_and_sse_stream_sleep_on_closed():
         mock.get("https://fund.eastmoney.com/pingzhongdata/161725.js").mock(
             return_value=httpx.Response(200, text=SAMPLE_PINGZHONG_JS)
         )
+        mock.get("https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo").mock(
+            return_value=httpx.Response(200, json={"Datas": []})
+        )
         mock.get("http://fundf10.eastmoney.com/FundArchivesDatas.aspx").mock(
             return_value=httpx.Response(200, text="")
         )
@@ -412,6 +415,9 @@ def test_screenshot_import_endpoint_mocked():
         )
         mock.get("https://fund.eastmoney.com/pingzhongdata/161725.js").mock(
             return_value=httpx.Response(200, text=SAMPLE_PINGZHONG_JS)
+        )
+        mock.get("https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo").mock(
+            return_value=httpx.Response(200, json={"Datas": []})
         )
 
         with (
@@ -701,3 +707,103 @@ def test_stock_intraday_and_money_flow_endpoint():
             us_body = us_resp.json()
             assert us_body["money_flow_summary"]["available"] is False
             assert "美股" in us_body["money_flow_summary"]["note"]
+
+
+@pytest.mark.asyncio
+async def test_evening_settlement_dual_channel_and_accurate_nav_change():
+    """验证晚间双通道竞速拉取实际净值、绝不串用旧日期涨跌幅，及缺失 NAVCHGRT 时的精确反算"""
+    # 18:30 已进入晚间净值公布窗口
+    evening_now = datetime(2026, 11, 30, 18, 30, tzinfo=SHANGHAI_TZ)
+    assert get_market_status(evening_now) == "after_hours_settlement"
+
+    # pingzhongdata 仍停留在上一交易日 2026-11-27（2.95, 涨跌幅 +1.72%）
+    stale_pz_js = """
+    var fS_name = "测试晚间净值基";
+    var Data_netWorthTrend = [
+      {"x": 1795622400000, "y": 2.90, "equityReturn": -0.50},
+      {"x": 1795708800000, "y": 2.95, "equityReturn": 1.72}
+    ];
+    """
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://fundcomapi.tiantianfunds.com/mm/newCore/FundValuationLast").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": [
+                        # 161725 在 ValuationLast 尚未出今日净值（停留在 11-27）
+                        {
+                            "FCODE": "161725",
+                            "SHORTNAME": "招商白酒",
+                            "NAV": 0.5707,
+                            "PDATE": "2026-11-27",
+                            "NAVCHGRT": 0.90,
+                            "GSZ": 0.5718,
+                            "GSZZL": 0.20,
+                            "GZTIME": "2026-11-30 15:00",
+                        },
+                        # 110022 在 ValuationLast 已出今日净值 3.0090，但故意缺失 NAVCHGRT
+                        {
+                            "FCODE": "110022",
+                            "SHORTNAME": "易方达消费",
+                            "NAV": 3.0090,
+                            "PDATE": "2026-11-30",
+                            "NAVCHGRT": None,
+                            "GSZ": 2.98,
+                            "GSZZL": 1.02,
+                            "GZTIME": "2026-11-30 15:00",
+                        },
+                    ]
+                },
+            )
+        )
+        # FundMNFInfo 率先公布了 161725 今日 2026-11-30 的正式净值与真实日涨跌幅 1.63%
+        mock.get("https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "Datas": [
+                        {
+                            "FCODE": "161725",
+                            "SHORTNAME": "招商白酒",
+                            "PDATE": "2026-11-30",
+                            "NAV": "0.5800",
+                            "NAVCHGRT": "1.63",
+                        },
+                        {
+                            "FCODE": "110022",
+                            "SHORTNAME": "易方达消费",
+                            "PDATE": "2026-11-27",
+                            "NAV": "2.9500",
+                            "NAVCHGRT": "1.72",
+                        },
+                    ]
+                },
+            )
+        )
+        for code in ("161725", "110022"):
+            mock.get(f"https://fund.eastmoney.com/pingzhongdata/{code}.js").mock(
+                return_value=httpx.Response(200, text=stale_pz_js)
+            )
+
+        async with httpx.AsyncClient() as client:
+            provider = FundProvider(client=client, cache=AsyncTTLCache())
+            with patch("backend.app.services.fund_provider.now_shanghai", return_value=evening_now):
+                batch = await provider.fetch_batch_quotes(["161725", "110022"])
+
+    assert batch.market_status == "after_hours_settlement"
+    assert batch.confirmed_count == 2
+    by_code = {q.code: q for q in batch.quotes}
+
+    # 161725 命中 FundMNFInfo 更新后的今日净值与真实涨跌幅 1.63%，绝非旧的 1.72%
+    assert by_code["161725"].source == "confirmed"
+    assert by_code["161725"].nav == 0.58
+    assert by_code["161725"].nav_date == "2026-11-30"
+    assert by_code["161725"].nav_change_pct == 1.63
+    assert by_code["161725"].estimated_change_pct == 1.63
+
+    # 110022 缺失 NAVCHGRT 时由 (3.0090 / 2.95 - 1) * 100 = 2.00% 精确反算
+    assert by_code["110022"].source == "confirmed"
+    assert by_code["110022"].nav == 3.009
+    assert by_code["110022"].nav_change_pct == 2.0
+    assert by_code["110022"].sparkline[-1] == 3.009

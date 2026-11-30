@@ -21,6 +21,7 @@ class Settings(BaseSettings):
 
     # 分层缓存 TTL（秒）
     quote_cache_ttl_trading: float = 15.0
+    quote_cache_ttl_settlement: float = 45.0
     quote_cache_ttl_closed: float = 120.0
     search_cache_ttl: float = 600.0
     detail_cache_ttl: float = 3600.0

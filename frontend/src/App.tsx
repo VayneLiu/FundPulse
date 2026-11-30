@@ -124,6 +124,24 @@ function AuthenticatedDashboard({
     useFundStream(codes);
   const marketOverview = useMarketOverview(true);
 
+  // 监听晚间实际收益自动更新进度：同一交易日内新增已确认基金时弹出轻提示
+  const prevConfirmedRef = useRef<{ date: string; count: number } | null>(null);
+  useEffect(() => {
+    if (!meta || meta.total_count <= 0) return;
+    const prev = prevConfirmedRef.current;
+    if (prev && prev.date === meta.today_date && meta.confirmed_count > prev.count) {
+      const delta = meta.confirmed_count - prev.count;
+      if (meta.confirmed_count >= meta.total_count) {
+        showToast(`今日全部 ${meta.total_count} 只基金的实际收益已更新`);
+      } else {
+        showToast(
+          `新获取 ${delta} 只基金的实际收益（当前 ${meta.confirmed_count}/${meta.total_count}）`,
+        );
+      }
+    }
+    prevConfirmedRef.current = { date: meta.today_date, count: meta.confirmed_count };
+  }, [meta, showToast]);
+
   const summary = useMemo(
     () => computePortfolioSummary(items, quotesMap, realizedProfit),
     [items, quotesMap, realizedProfit],

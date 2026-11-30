@@ -115,11 +115,12 @@ async def search_funds(
 async def get_fund_quotes(
     provider: FundProviderDep,
     codes: Annotated[str, Query(min_length=6, description="英文逗号分隔的 6 位基金代码")],
+    refresh: Annotated[bool, Query(description="是否跳过缓存强制从上游拉取最新估值与净值")] = False,
 ) -> QuotesBatchResponse:
     code_list = sanitize_codes(codes)
     if not code_list:
         raise HTTPException(status_code=422, detail="请至少提供一个有效的 6 位基金代码")
-    return await provider.fetch_batch_quotes(code_list)
+    return await provider.fetch_batch_quotes(code_list, force_refresh=refresh)
 
 
 async def _is_request_authenticated(request: Request) -> bool:
@@ -451,10 +452,21 @@ async def stream_fund_quotes(
         )
 
         status = get_market_status()
-        # 非交易及非开奖窗口直接结束长连接，由前端展示休市快照
-        if status in ("closed", "lunch_break"):
+        # 非交易及非开奖窗口，或晚间公布窗口下所有基金均已出实际净值时，主动结束长连接省流
+        all_confirmed_in_settlement = (
+            status == "after_hours_settlement"
+            and batch.total_count > 0
+            and batch.confirmed_count >= batch.total_count
+        )
+        if status in ("closed", "lunch_break") or all_confirmed_in_settlement:
+            reason = "all_confirmed" if all_confirmed_in_settlement else status
+            msg = (
+                "今日全部基金均已获取实际收益，实时流已自动休眠"
+                if all_confirmed_in_settlement
+                else "当前非交易时段，实时流已休眠"
+            )
             yield ServerSentEvent(
-                data={"reason": status, "message": "当前非交易时段，实时流已休眠"},
+                data={"reason": reason, "message": msg},
                 event="sleep",
                 id=f"sleep-{event_seq}",
             )

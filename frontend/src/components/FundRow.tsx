@@ -54,9 +54,9 @@ function renderSourceBadge(quote: FundQuote | undefined) {
     { label: string; className: string; title: string; icon: React.ReactNode }
   > = {
     confirmed: {
-      label: '已更新净值',
+      label: '已获取实际收益',
       className: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
-      title: `当日正式单位净值已公布（${quote.nav_date ?? ''}），今日盈亏按真实日涨跌幅计算`,
+      title: `当日正式单位净值已公布（${quote.nav_date ?? ''}），当前展示为真实实际收益`,
       icon: <CheckCircle2 className="h-3 w-3" aria-hidden="true" />,
     },
     official: {
@@ -206,7 +206,7 @@ export const FundDesktopRow = memo(function FundDesktopRow({
         </div>
         <div className="mt-0.5 text-[11px] text-slate-500">
           {quote?.source === 'confirmed'
-            ? '正式确认'
+            ? '实际收益已更新'
             : quote?.source === 'nav_only'
               ? '待更新'
               : item.shares > 0
@@ -406,19 +406,34 @@ interface FundMobileCardProps {
 
 function renderMobileSourceTag(quote: FundQuote | undefined) {
   if (!quote) {
-    return <span className="text-[11px] text-slate-500">加载中</span>;
+    return <span className="text-[10.5px] text-slate-500">加载中</span>;
   }
-  const map: Record<QuoteSource, { label: string; cls: string }> = {
-    confirmed: { label: '已更新', cls: 'text-sky-400' },
-    official: { label: '估值中', cls: 'text-indigo-300' },
-    holdings_estimate: { label: '重仓估', cls: 'text-amber-300' },
-    nav_only: {
-      label: quote.nav_date ? `${quote.nav_date.slice(5)}净值` : '净值',
-      cls: 'text-slate-500',
-    },
-  };
-  const meta = map[quote.source];
-  return <span className={`text-[11px] ${meta.cls}`}>{meta.label}</span>;
+  if (quote.source === 'confirmed') {
+    return (
+      <span
+        title={`${quote.nav_date ?? ''} 正式净值已公布，当前为实际收益`}
+        className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-sky-400"
+      >
+        <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+        已获取实际收益
+      </span>
+    );
+  }
+  if (quote.source === 'official') {
+    return <span className="text-[10.5px] text-indigo-300">盘中估值</span>;
+  }
+  if (quote.source === 'holdings_estimate') {
+    const estLabel =
+      quote.estimate_time && quote.estimate_time.includes(' ')
+        ? `${quote.estimate_time.split(' ').slice(1).join('')}估`
+        : '重仓估算';
+    return <span className="text-[10.5px] text-amber-300">{estLabel}</span>;
+  }
+  return (
+    <span className="text-[10.5px] text-slate-500">
+      {quote.nav_date ? `${quote.nav_date.slice(5)}净值` : '最新净值'}
+    </span>
+  );
 }
 
 /** 手机端极简原生基金行（0 按钮、完整基金名称、持仓三指标工整对齐、轻点进全屏详情） */
@@ -498,7 +513,7 @@ export const FundMobileCard = memo(function FundMobileCard({
       }}
       className="cursor-pointer px-4 py-3 transition-colors active:bg-slate-800/45"
     >
-      {/* 上半区：完整基金名称 + 代码/定投标记 | 右侧大号当日涨跌幅 */}
+      {/* 上半区：完整基金名称 + 代码/实际收益状态/定投标记 | 右侧大号当日涨跌幅 */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -509,8 +524,9 @@ export const FundMobileCard = memo(function FundMobileCard({
               {name}
             </h3>
           </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
             <span className="font-mono-num">{item.code}</span>
+            {renderMobileSourceTag(quote)}
             {hasActiveAip ? (
               <>
                 <span className="text-slate-600">·</span>
@@ -529,7 +545,7 @@ export const FundMobileCard = memo(function FundMobileCard({
         </div>
       </div>
 
-      {/* 下半区：三列工整对齐（持有金额 | 今日盈亏 | 累计盈亏含收益率） */}
+      {/* 下半区：三列工整对齐（持有金额 | 实际收益/预估收益 | 累计盈亏含收益率） */}
       <div className="mt-2 grid grid-cols-3 gap-2">
         <div className="min-w-0">
           <div className="text-[10.5px] text-slate-500">持有金额</div>
@@ -539,7 +555,13 @@ export const FundMobileCard = memo(function FundMobileCard({
         </div>
 
         <div className="min-w-0 text-center">
-          <div className="text-[10.5px] text-slate-500">今日盈亏</div>
+          <div className="text-[10.5px] text-slate-500">
+            {quote?.source === 'confirmed'
+              ? '实际收益'
+              : quote?.source === 'official' || quote?.source === 'holdings_estimate'
+                ? '预估收益'
+                : '今日盈亏'}
+          </div>
           <div
             className={`mt-0.5 whitespace-nowrap font-mono-num text-[12.5px] font-semibold ${trendTextClass(
               m.todayProfit,

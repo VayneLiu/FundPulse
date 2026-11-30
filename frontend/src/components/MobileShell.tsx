@@ -90,6 +90,7 @@ export function MobileTopBar({
   };
 
   const isTrading = meta?.market_status === 'trading';
+  const isSettlement = meta?.market_status === 'after_hours_settlement';
   const confirmedCount = meta?.confirmed_count ?? 0;
   const totalCount = meta?.total_count ?? 0;
 
@@ -103,13 +104,21 @@ export function MobileTopBar({
         <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              isTrading ? 'bg-red-400 animate-pulse-soft' : 'bg-slate-500'
+              isTrading
+                ? 'bg-red-400 animate-pulse-soft'
+                : isSettlement
+                  ? 'bg-sky-400 animate-pulse-soft'
+                  : 'bg-slate-500'
             }`}
           />
           <span>{meta?.market_label ?? '连接中'}</span>
           {totalCount > 0 ? (
-            <span className="font-mono-num text-slate-500">
-              · {confirmedCount}/{totalCount}
+            <span
+              className={`font-mono-num ${
+                confirmedCount > 0 ? 'text-sky-400' : 'text-slate-500'
+              }`}
+            >
+              · 实际 {confirmedCount}/{totalCount}
             </span>
           ) : null}
         </span>

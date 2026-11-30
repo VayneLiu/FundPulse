@@ -57,28 +57,34 @@ export function useFundStream(codes: string[]): UseFundStreamResult {
     }
   }, []);
 
-  const fetchSnapshot = useCallback(async (): Promise<QuotesBatchResponse | null> => {
-    if (!codesKey) {
-      setQuotesMap(new Map());
-      setLoading(false);
-      setStreamState('sleeping');
-      return null;
-    }
-    try {
-      const resp = await fetch(`/api/funds/quotes?codes=${encodeURIComponent(codesKey)}`);
-      if (!resp.ok) {
-        throw new Error(`行情请求失败 (${resp.status})`);
+  const fetchSnapshot = useCallback(
+    async (forceRefresh = false): Promise<QuotesBatchResponse | null> => {
+      if (!codesKey) {
+        setQuotesMap(new Map());
+        setLoading(false);
+        setStreamState('sleeping');
+        return null;
       }
-      const data = (await resp.json()) as QuotesBatchResponse;
-      applyBatch(data);
-      return data;
-    } catch (err) {
-      setLoading(false);
-      setError(err instanceof Error ? err.message : '行情加载失败，请稍后重试');
-      setStreamState('error');
-      return null;
-    }
-  }, [codesKey, applyBatch]);
+      try {
+        const refreshParam = forceRefresh ? '&refresh=true' : '';
+        const resp = await fetch(
+          `/api/funds/quotes?codes=${encodeURIComponent(codesKey)}${refreshParam}`,
+        );
+        if (!resp.ok) {
+          throw new Error(`行情请求失败 (${resp.status})`);
+        }
+        const data = (await resp.json()) as QuotesBatchResponse;
+        applyBatch(data);
+        return data;
+      } catch (err) {
+        setLoading(false);
+        setError(err instanceof Error ? err.message : '行情加载失败，请稍后重试');
+        setStreamState('error');
+        return null;
+      }
+    },
+    [codesKey, applyBatch],
+  );
 
   const openStream = useCallback(() => {
     if (!codesKey || document.visibilityState === 'hidden') return;
@@ -202,7 +208,7 @@ export function useFundStream(codes: string[]): UseFundStreamResult {
 
   const refreshNow = useCallback(async () => {
     setLoading(true);
-    const batch = await fetchSnapshot();
+    const batch = await fetchSnapshot(true);
     if (
       batch &&
       (batch.market_status === 'trading' || batch.market_status === 'after_hours_settlement') &&

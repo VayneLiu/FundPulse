@@ -74,8 +74,12 @@ export function SummaryHeader({
   const isTrading = meta?.market_status === 'trading';
   const confirmedCount = meta?.confirmed_count ?? 0;
   const totalCount = meta?.total_count ?? 0;
-  const todayLabelShort =
-    meta?.market_status === 'closed' && meta.today_date
+  const allConfirmed = totalCount > 0 && confirmedCount >= totalCount;
+  const todayLabelShort = allConfirmed
+    ? meta?.today_date
+      ? `${meta.today_date.slice(5)} 实际收益`
+      : '今日实际收益'
+    : meta?.market_status === 'closed' && meta.today_date
       ? `${meta.today_date.slice(5)} 收益`
       : '今日盈亏';
 
@@ -84,12 +88,24 @@ export function SummaryHeader({
       {/* ==================== 手机端：仅在「持仓」Tab 下展示极简一体资产卡片 ==================== */}
       {showMobileAssetCard ? (
         <div className="mobile-surface rounded-2xl border p-4 md:hidden">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span>总持仓市值</span>
-            <span className="font-mono-num text-[11px] text-slate-500">
-              {summary.holdingCount} 只持仓
-              {activeAipCount > 0 ? ` · ${activeAipCount} 个定投` : ''}
-            </span>
+            <div className="flex items-center gap-1.5 font-mono-num text-[11px] text-slate-500">
+              {allConfirmed ? (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+                  <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                  实际收益已全更新
+                </span>
+              ) : confirmedCount > 0 ? (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+                  实际收益 {confirmedCount}/{totalCount}
+                </span>
+              ) : null}
+              <span>
+                {summary.holdingCount} 只持仓
+                {activeAipCount > 0 ? ` · ${activeAipCount} 定投` : ''}
+              </span>
+            </div>
           </div>
 
           <div className="mt-1 font-mono-num text-[30px] font-bold leading-tight tracking-tight text-slate-50">
@@ -218,7 +234,9 @@ export function SummaryHeader({
                       }`}
                       aria-hidden="true"
                     />
-                    {meta?.today_date ? `${meta.today_date.slice(5)} 净值已更新 ` : '净值已更新 '}
+                    {meta?.today_date
+                      ? `${meta.today_date.slice(5)} 实际收益已更新 `
+                      : '实际收益已更新 '}
                     <span className="font-mono-num font-semibold text-slate-100">
                       {confirmedCount}/{totalCount}
                     </span>{' '}
