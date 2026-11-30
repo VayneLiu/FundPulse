@@ -8,8 +8,8 @@ import {
   Pencil,
   Pin,
   PlusCircle,
-  Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import type { FundQuote, QuoteSource, WatchlistItem } from '../types/fund';
 import type { AipPlan } from '../types/portfolio';
@@ -54,27 +54,27 @@ function renderSourceBadge(quote: FundQuote | undefined) {
     { label: string; className: string; title: string; icon: React.ReactNode }
   > = {
     confirmed: {
-      label: '已获取实际收益',
+      label: '实际',
       className: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
-      title: `当日正式单位净值已公布（${quote.nav_date ?? ''}），当前展示为真实实际收益`,
+      title: `已获取实际收益（${quote.nav_date ?? ''} 正式单位净值）`,
       icon: <CheckCircle2 className="h-3 w-3" aria-hidden="true" />,
     },
     official: {
-      label: '实时估值',
+      label: '估值',
       className: 'border-indigo-400/35 bg-indigo-500/12 text-indigo-300',
-      title: `官方盘中实时估值（更新时间：${quote.estimate_time ?? '--'}）`,
-      icon: <Sparkles className="h-3 w-3" aria-hidden="true" />,
+      title: `盘中实时估值（更新时间：${quote.estimate_time ?? '--'}）`,
+      icon: <Zap className="h-3 w-3" aria-hidden="true" />,
     },
     holdings_estimate: {
-      label: '重仓估算',
+      label: '估算',
       className: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
-      title: `官方未公布盘中估值，已按最新季报（${quote.holdings_report_date ?? '--'}）前十大重仓股（占净值 ${quote.holdings_coverage_pct ?? '--'}%）实时加权估算，存在一定参考误差`,
+      title: `按最新重仓或跟踪指数估算（${quote.estimate_time ?? '--'}）`,
       icon: <Layers className="h-3 w-3" aria-hidden="true" />,
     },
     nav_only: {
-      label: quote.nav_date ? `${quote.nav_date.slice(5)} 净值` : '最新净值',
+      label: '净值',
       className: 'border-slate-700 bg-slate-800/80 text-slate-400',
-      title: `暂无盘中估值或重仓股票明细（如债基或联接 QDII），展示最新一期官方净值（${quote.nav_date ?? '--'}）`,
+      title: `暂无盘中估值，展示最近一期官方净值（${quote.nav_date ?? '--'}）`,
       icon: <Clock className="h-3 w-3" aria-hidden="true" />,
     },
   };
@@ -404,34 +404,51 @@ interface FundMobileCardProps {
   onSelect: (code: string) => void;
 }
 
+/** 手机端极简语义状态圆标（✓ 已获取实际收益 / ⚡ 盘中估值 / ◫ 重仓或指数估算 / 🕒 最新净值） */
 function renderMobileSourceTag(quote: FundQuote | undefined) {
   if (!quote) {
-    return <span className="text-[10.5px] text-slate-500">加载中</span>;
+    return null;
   }
   if (quote.source === 'confirmed') {
     return (
       <span
-        title={`${quote.nav_date ?? ''} 正式净值已公布，当前为实际收益`}
-        className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-sky-400"
+        title={`已获取实际收益（${quote.nav_date ?? ''}）`}
+        aria-label="已获取实际收益"
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-sky-500/35 bg-sky-500/15 text-sky-400"
       >
-        <CheckCircle2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-        已获取实际收益
+        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
       </span>
     );
   }
   if (quote.source === 'official') {
-    return <span className="text-[10.5px] text-indigo-300">盘中估值</span>;
+    return (
+      <span
+        title={`盘中实时估值（${quote.estimate_time ?? '--'}）`}
+        aria-label="盘中实时估值"
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-indigo-400/35 bg-indigo-500/12 text-indigo-300"
+      >
+        <Zap className="h-2.5 w-2.5" aria-hidden="true" />
+      </span>
+    );
   }
   if (quote.source === 'holdings_estimate') {
-    const estLabel =
-      quote.estimate_time && quote.estimate_time.includes(' ')
-        ? `${quote.estimate_time.split(' ').slice(1).join('')}估`
-        : '重仓估算';
-    return <span className="text-[10.5px] text-amber-300">{estLabel}</span>;
+    return (
+      <span
+        title={`重仓/指数估算（${quote.estimate_time ?? '--'}）`}
+        aria-label="重仓或指数估算"
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-amber-500/35 bg-amber-500/15 text-amber-300"
+      >
+        <Layers className="h-2.5 w-2.5" aria-hidden="true" />
+      </span>
+    );
   }
   return (
-    <span className="text-[10.5px] text-slate-500">
-      {quote.nav_date ? `${quote.nav_date.slice(5)}净值` : '最新净值'}
+    <span
+      title={`最新官方净值（${quote.nav_date ?? '--'}）`}
+      aria-label="最新官方净值"
+      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-700/70 bg-slate-800/70 text-slate-400"
+    >
+      <Clock className="h-2.5 w-2.5" aria-hidden="true" />
     </span>
   );
 }
@@ -473,7 +490,6 @@ export const FundMobileCard = memo(function FundMobileCard({
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
             <span className="font-mono-num text-slate-500">{item.code}</span>
-            <span className="text-slate-600">·</span>
             {renderMobileSourceTag(quote)}
             {hasActiveAip ? (
               <>

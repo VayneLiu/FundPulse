@@ -739,7 +739,9 @@ class FundProvider:
                     continue
 
                 # 优先级 1.5（美股 QDII 指数基金专用）：
-                # 若官方净值早于美股最新收盘日，直接使用上一交易日对应美股指数涨跌幅计算
+                # - 若官方净值早于美股最新收盘日，直接使用上一交易日对应美股指数涨跌幅估算；
+                # - 若官方净值已追平最新美股收盘日（nav_date >= idx_trade_date），
+                #   说明该 QDII 最新一期实际收益已公布，直接按 confirmed 展示真实涨跌幅与实际收益。
                 if code in us_tracker_map and nav is not None:
                     t_code, idx_label = us_tracker_map[code]
                     idx_pair = us_index_changes.get(t_code)
@@ -768,6 +770,29 @@ class FundProvider:
                                 )
                             )
                             continue
+
+                        confirmed_spark = base_sparkline
+                        if base_sparkline and meta and meta.latest_nav_date:
+                            gap = _date_diff_days(nav_date, meta.latest_nav_date)
+                            if gap is not None and 1 <= gap <= 15:
+                                confirmed_spark = [*base_sparkline[-19:], nav]
+                        quotes.append(
+                            FundQuote(
+                                code=code,
+                                name=name,
+                                fund_type=fund_type,
+                                nav=nav,
+                                nav_date=nav_date,
+                                nav_change_pct=nav_change_pct,
+                                estimated_nav=nav,
+                                estimated_change_pct=nav_change_pct,
+                                estimate_time=f"{nav_date} 已获取实际收益",
+                                source="confirmed",
+                                holdings_report_date=meta.holdings_report_date if meta else None,
+                                sparkline=confirmed_spark,
+                            )
+                        )
+                        continue
 
                 # 若今天未开盘（周末/盘前）且该基金净值仍早于上一交易日（如 QDII T-2），
                 # 直接展示最新一期官方净值，绝不叠加旧估算

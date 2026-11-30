@@ -331,7 +331,7 @@ async def test_us_qdii_index_tracker_and_no_double_counting() -> None:
     assert q.estimated_nav == round(7.1072 * 1.0261, 4)
     assert q.estimate_time == "2026-11-27 纳指100"
 
-    # 若官方净值已公布到 2026-11-27，则绝不重复叠加 11-27 的指数涨幅
+    # 若官方净值已公布到 2026-11-27，直接切换为 confirmed 展示实际收益，绝不重复叠加指数涨幅
     with respx.mock(assert_all_called=False) as mock:
         mock.get("https://fundcomapi.tiantianfunds.com/mm/newCore/FundValuationLast").mock(
             return_value=httpx.Response(
@@ -341,8 +341,9 @@ async def test_us_qdii_index_tracker_and_no_double_counting() -> None:
                         {
                             "FCODE": "270042",
                             "SHORTNAME": "广发纳斯达克100ETF联接人民币(QDII)A",
-                            "NAV": 7.2927,
+                            "NAV": 7.29,
                             "PDATE": "2026-11-27",
+                            "NAVCHGRT": 2.57,
                             "GSZ": None,
                             "GSZZL": None,
                             "GZTIME": None,
@@ -357,7 +358,7 @@ async def test_us_qdii_index_tracker_and_no_double_counting() -> None:
                 text=(
                     'var fS_name = "广发纳斯达克100ETF联接人民币(QDII)A";'
                     'var Data_netWorthTrend = [{"x":1795651200000,"y":7.1072,"equityReturn":0.03},'
-                    '{"x":1795737600000,"y":7.2927,"equityReturn":2.61}];'
+                    '{"x":1795737600000,"y":7.29,"equityReturn":2.57}];'
                 ),
             )
         )
@@ -371,7 +372,9 @@ async def test_us_qdii_index_tracker_and_no_double_counting() -> None:
                 res2 = await provider.fetch_batch_quotes(["270042"])
 
     q2 = res2.quotes[0]
-    assert q2.source == "nav_only"
-    assert q2.estimated_change_pct is None
+    assert q2.source == "confirmed"
+    assert q2.estimated_nav == 7.29
+    assert q2.estimated_change_pct == 2.57
+    assert q2.nav_change_pct == 2.57
 
 

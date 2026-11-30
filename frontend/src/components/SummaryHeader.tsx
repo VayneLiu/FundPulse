@@ -92,13 +92,20 @@ export function SummaryHeader({
             <span>总持仓市值</span>
             <div className="flex items-center gap-1.5 font-mono-num text-[11px] text-slate-500">
               {allConfirmed ? (
-                <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+                <span
+                  title="今日全部基金均已获取实际收益"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-400"
+                >
                   <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
-                  实际收益已全更新
+                  已全出
                 </span>
               ) : confirmedCount > 0 ? (
-                <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
-                  实际收益 {confirmedCount}/{totalCount}
+                <span
+                  title={`已获取 ${confirmedCount}/${totalCount} 只基金的实际收益`}
+                  className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-400"
+                >
+                  <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                  {confirmedCount}/{totalCount}
                 </span>
               ) : null}
               <span>
