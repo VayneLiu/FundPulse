@@ -51,9 +51,9 @@ INDEX_SPECS: tuple[IndexSpec, ...] = (
     IndexSpec("100.HSI", "hkHSI", "HSI", "恒生指数", "HK", "HKD", "股"),
     IndexSpec("124.HSTECH", "hkHSTECH", "HSTECH", "恒生科技", "HK", "HKD", "股"),
     IndexSpec("100.HSCEI", "hkHSCEI", "HSCEI", "国企指数", "HK", "HKD", "股"),
-    # 美股核心指数
-    IndexSpec("100.NDX", "usNDX", "NDX", "纳斯达克100", "US", "USD", "股"),
-    IndexSpec("100.IXIC", "usIXIC", "IXIC", "纳斯达克", "US", "USD", "股"),
+    # 美股核心指数（注：东方财富 100.NDX100=纳斯达克100，100.NDX=纳斯达克综合）
+    IndexSpec("100.NDX100", "usNDX", "NDX100", "纳斯达克100", "US", "USD", "股"),
+    IndexSpec("100.NDX", "usIXIC", "IXIC", "纳斯达克", "US", "USD", "股"),
     IndexSpec("100.SPX", "usINX", "SPX", "标普500", "US", "USD", "股"),
     IndexSpec("100.DJIA", "usDJI", "DJIA", "道琼斯", "US", "USD", "股"),
 )

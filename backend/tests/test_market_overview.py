@@ -54,7 +54,7 @@ def test_parse_and_merge_indices_pre_open_fallback() -> None:
                     "f106": 0,
                 },
                 {
-                    "f12": "NDX",
+                    "f12": "NDX100",
                     "f13": 100,
                     "f2": 26726.39,
                     "f3": 2.61,
@@ -89,7 +89,7 @@ def test_parse_and_merge_indices_pre_open_fallback() -> None:
     assert hsi.turnover == pytest.approx(257_140_494_000.0)
     assert hsi.currency == "HKD"
 
-    ndx = by_secid["100.NDX"]
+    ndx = by_secid["100.NDX100"]
     assert ndx.price == 26726.39
     assert ndx.volume == pytest.approx(1016785547.0)
     assert ndx.turnover is None
