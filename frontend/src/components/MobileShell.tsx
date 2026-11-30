@@ -3,6 +3,7 @@ import {
   Download,
   Eye,
   Flame,
+  Globe,
   ImagePlus,
   LogOut,
   Moon,
@@ -19,7 +20,7 @@ import { usePwaInstall } from '../hooks/usePwaInstall';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { QuotesBatchResponse } from '../types/fund';
 
-export type MobileTab = 'holdings' | 'watchlist' | 'brief';
+export type MobileTab = 'holdings' | 'watchlist' | 'brief' | 'market';
 
 interface MobileTopBarProps {
   activeTab: MobileTab;
@@ -39,6 +40,7 @@ const TAB_TITLE: Record<MobileTab, string> = {
   holdings: '持仓',
   watchlist: '自选',
   brief: '今日复盘',
+  market: '全球行情',
 };
 
 export function MobileTopBar({
@@ -346,6 +348,11 @@ export function MobileBottomTabBar({
       label: '今日复盘',
       icon: <Flame className="h-5 w-5" aria-hidden="true" />,
     },
+    {
+      id: 'market',
+      label: '行情',
+      icon: <Globe className="h-5 w-5" aria-hidden="true" />,
+    },
   ];
 
   return (
@@ -353,7 +360,7 @@ export function MobileBottomTabBar({
       aria-label="底部主导航"
       className="mobile-tabbar pb-safe fixed inset-x-0 bottom-0 z-40 border-t backdrop-blur-xl md:hidden"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-3">
+      <div className="mx-auto grid max-w-lg grid-cols-4">
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (

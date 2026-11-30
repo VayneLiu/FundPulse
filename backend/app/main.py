@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI
 
 from backend.app.config import settings
-from backend.app.routers import auth, funds, portfolio
+from backend.app.routers import auth, funds, market, portfolio
 from backend.app.schemas import HealthResponse
 from backend.app.services.cache import AsyncTTLCache
 from backend.app.services.fund_provider import FundProvider
@@ -59,6 +59,7 @@ async def health_check() -> HealthResponse:
 
 app.include_router(auth.router)
 app.include_router(portfolio.router)
+app.include_router(market.router)
 app.include_router(funds.router)
 
 # 生产与本地联调时，自动托管已构建的 React 前端静态产物

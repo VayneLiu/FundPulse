@@ -28,6 +28,12 @@ const DailyBriefDrawer = lazy(() =>
 const DailyBriefContent = lazy(() =>
   import('./components/DailyBriefDrawer').then((m) => ({ default: m.DailyBriefContent })),
 );
+const MarketOverviewContent = lazy(() =>
+  import('./components/MarketOverviewPanel').then((m) => ({ default: m.MarketOverviewContent })),
+);
+const MarketOverviewDrawer = lazy(() =>
+  import('./components/MarketOverviewPanel').then((m) => ({ default: m.MarketOverviewDrawer })),
+);
 const ScreenshotImportModal = lazy(() =>
   import('./components/ScreenshotImportModal').then((m) => ({ default: m.ScreenshotImportModal })),
 );
@@ -117,8 +123,10 @@ function AuthenticatedDashboard({
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('holdings');
   const [mobileBriefTick, setMobileBriefTick] = useState(0);
+  const [mobileMarketTick, setMobileMarketTick] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [dailyBriefOpen, setDailyBriefOpen] = useState(false);
+  const [marketOverviewOpen, setMarketOverviewOpen] = useState(false);
   const [screenshotImportOpen, setScreenshotImportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
@@ -159,6 +167,7 @@ function AuthenticatedDashboard({
         e.key === '/' &&
         !searchOpen &&
         !dailyBriefOpen &&
+        !marketOverviewOpen &&
         !screenshotImportOpen &&
         !tradeModalState &&
         !syncOpen
@@ -169,7 +178,7 @@ function AuthenticatedDashboard({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, dailyBriefOpen, screenshotImportOpen, tradeModalState, syncOpen]);
+  }, [searchOpen, dailyBriefOpen, marketOverviewOpen, screenshotImportOpen, tradeModalState, syncOpen]);
 
   const handleOpenTrade = useCallback((code: string, tab: TradeModalTab, nameHint?: string) => {
     setTradeModalState({ code, tab, nameHint });
@@ -250,6 +259,8 @@ function AuthenticatedDashboard({
     handleRefreshAll();
     if (mobileTab === 'brief') {
       setMobileBriefTick((t) => t + 1);
+    } else if (mobileTab === 'market') {
+      setMobileMarketTick((t) => t + 1);
     }
   }, [handleRefreshAll, mobileTab]);
 
@@ -289,6 +300,7 @@ function AuthenticatedDashboard({
         theme={theme}
         showMobileAssetCard={mobileTab === 'holdings'}
         onToggleTheme={onToggleTheme}
+        onOpenMarketOverview={() => setMarketOverviewOpen(true)}
         onOpenDailyBrief={() => setDailyBriefOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenScreenshotImport={() => setScreenshotImportOpen(true)}
@@ -339,8 +351,12 @@ function AuthenticatedDashboard({
       ) : null}
 
       <main className="mt-3 flex-1 md:mt-5">
-        {/* 手机端「今日复盘」Tab 直接内联全屏呈现，桌面端始终展示主行情表 */}
-        <div className={mobileTab === 'brief' ? 'hidden md:block' : 'block'}>
+        {/* 手机端「今日复盘 / 行情」Tab 直接内联全屏呈现，桌面端始终展示主行情表 */}
+        <div
+          className={
+            mobileTab === 'brief' || mobileTab === 'market' ? 'hidden md:block' : 'block'
+          }
+        >
           <FundTable
             items={items}
             quotesMap={quotesMap}
@@ -367,13 +383,24 @@ function AuthenticatedDashboard({
             </Suspense>
           </div>
         ) : null}
+
+        {mobileTab === 'market' ? (
+          <div className="md:hidden">
+            <Suspense fallback={null}>
+              <MarketOverviewContent
+                active={mobileTab === 'market'}
+                refreshTick={mobileMarketTick}
+              />
+            </Suspense>
+          </div>
+        ) : null}
       </main>
 
       <footer className="mt-10 hidden border-t border-slate-800/80 pt-4 text-center text-xs text-slate-500 md:block">
         FundPulse · 多端云数据库实时同步 · 盘中估值仅供参考，定投与交易折算以基金公司正式净值为准
       </footer>
 
-      {/* 手机端固定底部 3-Tab 原生导航栏 */}
+      {/* 手机端固定底部 4-Tab 原生导航栏 */}
       <MobileBottomTabBar
         activeTab={mobileTab}
         holdingCount={holdingCount}
@@ -476,6 +503,15 @@ function AuthenticatedDashboard({
             codes={codes}
             onClose={() => setDailyBriefOpen(false)}
             onSelectFund={(code) => setSelectedCode(code)}
+          />
+        </Suspense>
+      ) : null}
+
+      {marketOverviewOpen ? (
+        <Suspense fallback={null}>
+          <MarketOverviewDrawer
+            open={marketOverviewOpen}
+            onClose={() => setMarketOverviewOpen(false)}
           />
         </Suspense>
       ) : null}

@@ -78,5 +78,8 @@ class AsyncTTLCache:
         finally:
             self._inflight.pop(key, None)
 
+    def delete(self, key: str) -> None:
+        self._store.pop(key, None)
+
     def clear(self) -> None:
         self._store.clear()

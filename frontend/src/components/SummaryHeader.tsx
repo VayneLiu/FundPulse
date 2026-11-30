@@ -2,6 +2,7 @@ import {
   Activity,
   CheckCircle2,
   Flame,
+  Globe,
   ImagePlus,
   LogOut,
   Moon,
@@ -30,6 +31,7 @@ interface SummaryHeaderProps {
   theme: ThemeMode;
   showMobileAssetCard?: boolean;
   onToggleTheme: () => void;
+  onOpenMarketOverview: () => void;
   onOpenDailyBrief: () => void;
   onOpenSearch: () => void;
   onOpenScreenshotImport: () => void;
@@ -57,6 +59,7 @@ export function SummaryHeader({
   theme,
   showMobileAssetCard = true,
   onToggleTheme,
+  onOpenMarketOverview,
   onOpenDailyBrief,
   onOpenSearch,
   onOpenScreenshotImport,
@@ -196,6 +199,16 @@ export function SummaryHeader({
 
           {/* 右侧操作按钮组 */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenMarketOverview}
+              aria-label="查看全球指数与板块资金流向"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-sm font-medium text-sky-300 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              <Globe className="h-4 w-4 text-sky-400" aria-hidden="true" />
+              <span>全球行情</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenDailyBrief}
