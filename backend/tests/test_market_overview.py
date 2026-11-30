@@ -1,16 +1,24 @@
+from datetime import datetime
+from unittest.mock import patch
+
 import httpx
 import pytest
+import respx
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.services.cache import AsyncTTLCache
+from backend.app.services.fund_provider import FundProvider
+from backend.app.services.market_clock import SHANGHAI_TZ
 from backend.app.services.market_overview import (
     fetch_market_overview,
+    match_us_index_tracker,
     merge_index_quotes,
     parse_eastmoney_indices,
     parse_eastmoney_sectors,
     parse_sina_sectors,
     parse_tencent_indices,
+    parse_tencent_us_index_changes,
 )
 from backend.app.services.stock_quotes import (
     normalize_secid,
@@ -251,4 +259,119 @@ def test_global_index_secid_mapping_for_kline_and_intraday() -> None:
     assert secid_to_tencent_kline_code("100.NDX100") == "usNDX"
     assert secid_to_tencent_kline_code("100.HSI") == "hkHSI"
     assert secid_to_tencent_kline_code("100.SPX") == "usINX"
+
+
+def test_industry_sector_alias_and_dedup() -> None:
+    """验证行业板块自动清洗 白酒Ⅲ->白酒 并过滤冗余的 Ⅱ/Ⅲ 后缀"""
+    payload = {
+        "data": {
+            "diff": [
+                {"f12": "BK1", "f14": "白酒Ⅲ", "f3": 1.25, "f6": 2e10, "f62": 5e8},
+                {"f12": "BK2", "f14": "IT服务Ⅱ", "f3": 3.0, "f6": 1e10, "f62": 3e8},
+                {"f12": "BK3", "f14": "IT服务Ⅲ", "f3": 3.0, "f6": 1e10, "f62": 3e8},
+                {"f12": "BK4", "f14": "医药生物", "f3": 0.46, "f6": 3e10, "f62": -2e8},
+                {"f12": "BK5", "f14": "食品饮料", "f3": 0.88, "f6": 2.5e10, "f62": 1e8},
+            ]
+        }
+    }
+    parsed = parse_eastmoney_sectors(payload, "industry")
+    names = [s.name for s in parsed]
+    assert names == ["白酒", "医药生物", "食品饮料"]
+
+
+@pytest.mark.asyncio
+async def test_us_qdii_index_tracker_and_no_double_counting() -> None:
+    """验证 270042 纳斯达克100 联接按上一交易日纳指100涨跌幅估算，净值追平后不重复叠加"""
+    assert match_us_index_tracker("广发纳斯达克100ETF联接人民币(QDII)A") == ("usNDX", "纳指100")
+    changes = parse_tencent_us_index_changes(SAMPLE_TENCENT_TEXT)
+    assert changes["usNDX"] == ("2026-11-27", 2.61)
+
+    fixed_now = datetime(2026, 11, 30, 10, 0, tzinfo=SHANGHAI_TZ)
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://fundcomapi.tiantianfunds.com/mm/newCore/FundValuationLast").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "FCODE": "270042",
+                            "SHORTNAME": "广发纳斯达克100ETF联接人民币(QDII)A",
+                            "NAV": 7.1072,
+                            "PDATE": "2026-11-26",
+                            "GSZ": None,
+                            "GSZZL": None,
+                            "GZTIME": None,
+                        }
+                    ]
+                },
+            )
+        )
+        mock.get("https://fund.eastmoney.com/pingzhongdata/270042.js").mock(
+            return_value=httpx.Response(
+                200,
+                text=(
+                    'var fS_name = "广发纳斯达克100ETF联接人民币(QDII)A";'
+                    'var Data_netWorthTrend = [{"x":1795564800000,"y":7.1053,"equityReturn":0.1},'
+                    '{"x":1795651200000,"y":7.1072,"equityReturn":0.03}];'
+                ),
+            )
+        )
+        mock.get("https://qt.gtimg.cn/q=usNDX").mock(
+            return_value=httpx.Response(200, text=SAMPLE_TENCENT_TEXT)
+        )
+
+        async with httpx.AsyncClient() as client:
+            provider = FundProvider(client=client, cache=AsyncTTLCache(max_size=64))
+            with patch("backend.app.services.fund_provider.now_shanghai", return_value=fixed_now):
+                res = await provider.fetch_batch_quotes(["270042"])
+
+    q = res.quotes[0]
+    assert q.source == "holdings_estimate"
+    assert q.estimated_change_pct == 2.61
+    assert q.estimated_nav == round(7.1072 * 1.0261, 4)
+    assert q.estimate_time == "2026-11-27 纳指100"
+
+    # 若官方净值已公布到 2026-11-27，则绝不重复叠加 11-27 的指数涨幅
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://fundcomapi.tiantianfunds.com/mm/newCore/FundValuationLast").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "FCODE": "270042",
+                            "SHORTNAME": "广发纳斯达克100ETF联接人民币(QDII)A",
+                            "NAV": 7.2927,
+                            "PDATE": "2026-11-27",
+                            "GSZ": None,
+                            "GSZZL": None,
+                            "GZTIME": None,
+                        }
+                    ]
+                },
+            )
+        )
+        mock.get("https://fund.eastmoney.com/pingzhongdata/270042.js").mock(
+            return_value=httpx.Response(
+                200,
+                text=(
+                    'var fS_name = "广发纳斯达克100ETF联接人民币(QDII)A";'
+                    'var Data_netWorthTrend = [{"x":1795651200000,"y":7.1072,"equityReturn":0.03},'
+                    '{"x":1795737600000,"y":7.2927,"equityReturn":2.61}];'
+                ),
+            )
+        )
+        mock.get("https://qt.gtimg.cn/q=usNDX").mock(
+            return_value=httpx.Response(200, text=SAMPLE_TENCENT_TEXT)
+        )
+
+        async with httpx.AsyncClient() as client:
+            provider = FundProvider(client=client, cache=AsyncTTLCache(max_size=64))
+            with patch("backend.app.services.fund_provider.now_shanghai", return_value=fixed_now):
+                res2 = await provider.fetch_batch_quotes(["270042"])
+
+    q2 = res2.quotes[0]
+    assert q2.source == "nav_only"
+    assert q2.estimated_change_pct is None
+
 

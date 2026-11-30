@@ -233,6 +233,29 @@ def merge_index_quotes(
     return quotes
 
 
+# 高辨识度细分子行业清洗映射（东方财富 m:90+t:2 中申万二/三级行业常带 Ⅱ/Ⅲ 后缀）
+INDUSTRY_ALIAS_MAP: dict[str, str] = {
+    "白酒Ⅲ": "白酒",
+    "保险Ⅱ": "保险",
+    "证券Ⅱ": "证券",
+    "光伏设备": "光伏设备",
+}
+
+
+def _normalize_sector_name(raw_name: str, category: SectorCategory) -> str | None:
+    """规范化板块名称：行业板块去除冗余的 Ⅱ/Ⅲ 重复细分子项，保留核心行业与白酒等热门细分"""
+    name = raw_name.strip()
+    if not name:
+        return None
+    if category != "industry":
+        return name
+    if name in INDUSTRY_ALIAS_MAP:
+        return INDUSTRY_ALIAS_MAP[name]
+    if name.endswith(("Ⅱ", "Ⅲ", "II", "III")):
+        return None
+    return name
+
+
 def parse_eastmoney_sectors(
     payload: dict[str, Any], category: SectorCategory
 ) -> list[MarketSectorQuote]:
@@ -242,13 +265,15 @@ def parse_eastmoney_sectors(
         return []
 
     sectors: list[MarketSectorQuote] = []
+    seen_names: set[str] = set()
     valid_flow_count = 0
     for row in diff:
         if not isinstance(row, dict):
             continue
         code = str(row.get("f12") or "").strip()
-        name = str(row.get("f14") or "").strip()
-        if not code or not name:
+        raw_name = str(row.get("f14") or "").strip()
+        name = _normalize_sector_name(raw_name, category)
+        if not code or not name or name in seen_names:
             continue
 
         change_pct = _to_float(row.get("f3"))
@@ -267,6 +292,7 @@ def parse_eastmoney_sectors(
         if up_cnt == 0 and down_cnt == 0:
             up_cnt = down_cnt = None
 
+        seen_names.add(name)
         sectors.append(
             MarketSectorQuote(
                 code=code,
@@ -404,18 +430,22 @@ async def _fetch_sectors_with_fallback(
 ) -> tuple[list[MarketSectorQuote], str]:
     """拉取行业或概念板块数据（东方财富优先，盘前清空或异常时自动切新浪财经）"""
     fs = "m:90+t:2+f:!50" if category == "industry" else "m:90+t:3+f:!50"
+    # 行业板块按成交额(f6)拉取前 180 个最活跃行业，完整覆盖白酒/医药/消费/银行等全部主流板块；
+    # 概念板块按成交额(f6)拉取前 80 个核心热门概念，不因单日资金流向截断大板块
+    fid = "f6"
+    pz = "180" if category == "industry" else "80"
     try:
         resp = await client.get(
             EASTMONEY_CLIST_URL,
             params={
                 "pn": "1",
-                "pz": "60",
+                "pz": pz,
                 "po": "1",
                 "np": "1",
                 "ut": EASTMONEY_UT,
                 "fltt": "2",
                 "invt": "2",
-                "fid": "f62",
+                "fid": fid,
                 "fs": fs,
                 "fields": "f12,f14,f2,f3,f6,f62,f184,f104,f105,f128,f136",
             },
@@ -471,6 +501,83 @@ async def _fetch_sectors_with_fallback(
         pass
 
     return [], ""
+
+
+US_INDEX_TRACKER_RULES: tuple[tuple[str, str, str], ...] = (
+    ("纳斯达克100", "usNDX", "纳指100"),
+    ("纳指100", "usNDX", "纳指100"),
+    ("纳斯达克", "usIXIC", "纳斯达克"),
+    ("标普500", "usINX", "标普500"),
+    ("道琼斯", "usDJI", "道琼斯"),
+)
+
+
+def match_us_index_tracker(fund_name: str) -> tuple[str, str] | None:
+    """识别跟踪美股核心指数的 QDII 基金，返回 (腾讯指数代码, 展示简称)"""
+    clean = fund_name.replace(" ", "").upper()
+    for keyword, t_code, label in US_INDEX_TRACKER_RULES:
+        if keyword.upper() in clean:
+            return t_code, label
+    return None
+
+
+def _extract_tencent_trade_date(raw_ts: str) -> str | None:
+    """从腾讯行情时间字段（如 2026-11-27 13:00:01 或 20261127160000）提取 YYYY-MM-DD"""
+    text = raw_ts.strip()
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        return text[:10]
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if len(digits) >= 8:
+        return f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
+    return None
+
+
+def parse_tencent_us_index_changes(raw_text: str) -> dict[str, tuple[str, float]]:
+    """解析腾讯美股指数最新已收盘交易日及涨跌幅（%），返回 {t_code: (trade_date, change_pct)}"""
+    result: dict[str, tuple[str, float]] = {}
+    for match in QUOTE_LINE_RE.finditer(raw_text):
+        t_code, body = match.group(1), match.group(2)
+        if not body:
+            continue
+        parts = body.split("~")
+        if len(parts) <= 32:
+            continue
+        trade_date = _extract_tencent_trade_date(parts[30])
+        change_pct = _to_float(parts[32])
+        if trade_date and change_pct is not None:
+            result[t_code] = (trade_date, round(change_pct, 2))
+    return result
+
+
+async def fetch_us_index_latest_changes(
+    client: httpx.AsyncClient,
+    cache: AsyncTTLCache,
+    t_codes: list[str],
+) -> dict[str, tuple[str, float]]:
+    """批量拉取美股核心指数上一交易日的收盘日期与涨跌幅（用于 QDII 指数联接精准估算）"""
+    unique_codes = sorted(set(t_codes))
+    if not unique_codes:
+        return {}
+    cache_key = f"us_idx_changes:{','.join(unique_codes)}"
+
+    async def _load() -> dict[str, tuple[str, float]]:
+        try:
+            resp = await client.get(
+                TENCENT_QUOTE_URL.format(codes=",".join(unique_codes)),
+                headers={"Referer": "https://gu.qq.com/"},
+                timeout=6.0,
+            )
+            resp.raise_for_status()
+            return parse_tencent_us_index_changes(resp.text)
+        except (httpx.HTTPError, OSError, ValueError):
+            return {}
+
+    return await cache.get_or_load(
+        cache_key,
+        ttl=120.0,
+        loader=_load,
+        should_cache=lambda m: len(m) > 0,
+    )
 
 
 async def fetch_market_overview(

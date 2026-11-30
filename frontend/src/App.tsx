@@ -3,12 +3,14 @@ import { AlertCircle, CloudUpload, Loader2, X } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { FundSearchModal } from './components/FundSearchModal';
 import { FundTable } from './components/FundTable';
+import { HomeIndexTickerStrip } from './components/HomeIndexTickerStrip';
 import { MobileBottomTabBar, MobileTopBar, type MobileTab } from './components/MobileShell';
 import { SummaryHeader } from './components/SummaryHeader';
 import type { TradeModalTab } from './components/TradeAndAipModal';
 import { useAuth } from './hooks/useAuth';
 import { useCloudPortfolio } from './hooks/useCloudPortfolio';
 import { useFundStream } from './hooks/useFundStream';
+import { useMarketOverview } from './hooks/useMarketOverview';
 import { type ThemeMode, useTheme } from './hooks/useTheme';
 import type { FundSearchItem, WatchlistItem } from './types/fund';
 import type { UserProfile } from './types/portfolio';
@@ -115,6 +117,7 @@ function AuthenticatedDashboard({
 
   const { quotesMap, meta, streamState, loading, error, lastUpdatedAt, refreshNow } =
     useFundStream(codes);
+  const marketOverview = useMarketOverview(true);
 
   const summary = useMemo(
     () => computePortfolioSummary(items, quotesMap),
@@ -122,11 +125,18 @@ function AuthenticatedDashboard({
   );
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('holdings');
+  const [marketTabVisited, setMarketTabVisited] = useState(false);
   const [mobileBriefTick, setMobileBriefTick] = useState(0);
-  const [mobileMarketTick, setMobileMarketTick] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [dailyBriefOpen, setDailyBriefOpen] = useState(false);
   const [marketOverviewOpen, setMarketOverviewOpen] = useState(false);
+
+  const handleChangeMobileTab = useCallback((nextTab: MobileTab) => {
+    if (nextTab === 'market') {
+      setMarketTabVisited(true);
+    }
+    setMobileTab(nextTab);
+  }, []);
   const [screenshotImportOpen, setScreenshotImportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
@@ -250,26 +260,30 @@ function AuthenticatedDashboard({
 
   const handleRefreshAll = useCallback(() => {
     refreshNow();
+    marketOverview.refresh(true);
     void refreshPortfolio().catch(() => {
       // 忽略静默后台刷新错误
     });
-  }, [refreshNow, refreshPortfolio]);
+  }, [refreshNow, marketOverview, refreshPortfolio]);
 
   const handleMobileRefresh = useCallback(() => {
+    if (mobileTab === 'market') {
+      marketOverview.refresh(true);
+      return;
+    }
     handleRefreshAll();
     if (mobileTab === 'brief') {
       setMobileBriefTick((t) => t + 1);
-    } else if (mobileTab === 'market') {
-      setMobileMarketTick((t) => t + 1);
     }
-  }, [handleRefreshAll, mobileTab]);
+  }, [handleRefreshAll, marketOverview, mobileTab]);
 
   const selectedFundTrades = useMemo(() => {
     if (!selectedCode) return [];
     return recentTrades.filter((t) => t.code === selectedCode);
   }, [selectedCode, recentTrades]);
 
-  const isBusy = loading || portfolioLoading;
+  const isBusy =
+    mobileTab === 'market' ? marketOverview.loading : loading || portfolioLoading;
 
   return (
     <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-3.5 pb-20 pt-3.5 sm:px-6 sm:pt-5 md:pb-6 lg:px-8">
@@ -288,26 +302,37 @@ function AuthenticatedDashboard({
         onLogout={onLogout}
       />
 
-      {/* 桌面端完整顶栏 + 三联资产卡 / 手机端「持仓」Tab 极简一体资产卡 */}
-      <SummaryHeader
-        summary={summary}
-        userDisplayName={user.display_name}
-        activeAipCount={activeAipCount}
-        meta={meta}
-        streamState={streamState}
-        lastUpdatedAt={lastUpdatedAt}
-        loading={isBusy}
-        theme={theme}
-        showMobileAssetCard={mobileTab === 'holdings'}
-        onToggleTheme={onToggleTheme}
-        onOpenMarketOverview={() => setMarketOverviewOpen(true)}
-        onOpenDailyBrief={() => setDailyBriefOpen(true)}
-        onOpenSearch={() => setSearchOpen(true)}
-        onOpenScreenshotImport={() => setScreenshotImportOpen(true)}
-        onOpenSync={() => setSyncOpen(true)}
-        onRefresh={handleRefreshAll}
-        onLogout={onLogout}
-      />
+      {/* 手机端：持仓页顶部先展示「上证指数 | 创业板指」精简条，再展示总资产卡；桌面端位于三联资产卡下方 */}
+      <div className="flex flex-col">
+        <div className="order-2 md:order-1">
+          <SummaryHeader
+            summary={summary}
+            userDisplayName={user.display_name}
+            activeAipCount={activeAipCount}
+            meta={meta}
+            streamState={streamState}
+            lastUpdatedAt={lastUpdatedAt}
+            loading={loading || portfolioLoading}
+            theme={theme}
+            showMobileAssetCard={mobileTab === 'holdings'}
+            onToggleTheme={onToggleTheme}
+            onOpenMarketOverview={() => setMarketOverviewOpen(true)}
+            onOpenDailyBrief={() => setDailyBriefOpen(true)}
+            onOpenSearch={() => setSearchOpen(true)}
+            onOpenScreenshotImport={() => setScreenshotImportOpen(true)}
+            onOpenSync={() => setSyncOpen(true)}
+            onRefresh={handleRefreshAll}
+            onLogout={onLogout}
+          />
+        </div>
+
+        <HomeIndexTickerStrip
+          indices={marketOverview.data?.indices ?? []}
+          theme={theme}
+          showOnMobile={mobileTab === 'holdings'}
+          className="order-1 mb-3 md:order-2 md:mb-0 md:mt-4"
+        />
+      </div>
 
       {/* 首次登录空账号时：检测本机旧版缓存持仓并提供一键上云迁移 */}
       {legacyLocalItems && legacyLocalItems.length > 0 ? (
@@ -384,14 +409,10 @@ function AuthenticatedDashboard({
           </div>
         ) : null}
 
-        {mobileTab === 'market' ? (
-          <div className="md:hidden">
+        {marketTabVisited ? (
+          <div className={mobileTab === 'market' ? 'md:hidden' : 'hidden'}>
             <Suspense fallback={null}>
-              <MarketOverviewContent
-                active={mobileTab === 'market'}
-                theme={theme}
-                refreshTick={mobileMarketTick}
-              />
+              <MarketOverviewContent overview={marketOverview} theme={theme} />
             </Suspense>
           </div>
         ) : null}
@@ -406,7 +427,7 @@ function AuthenticatedDashboard({
         activeTab={mobileTab}
         holdingCount={holdingCount}
         watchingCount={watchingCount}
-        onChangeTab={setMobileTab}
+        onChangeTab={handleChangeMobileTab}
       />
 
       <FundSearchModal
@@ -512,6 +533,7 @@ function AuthenticatedDashboard({
         <Suspense fallback={null}>
           <MarketOverviewDrawer
             open={marketOverviewOpen}
+            overview={marketOverview}
             theme={theme}
             onClose={() => setMarketOverviewOpen(false)}
           />

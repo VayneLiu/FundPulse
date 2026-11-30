@@ -25,6 +25,10 @@ from backend.app.services.market_clock import (
     latest_expected_nav_date,
     now_shanghai,
 )
+from backend.app.services.market_overview import (
+    fetch_us_index_latest_changes,
+    match_us_index_tracker,
+)
 from backend.app.services.stock_quotes import (
     StockQuote,
     fetch_stock_quotes,
@@ -189,6 +193,17 @@ def parse_jjcc_holdings(text: str) -> tuple[str | None, list[RawHolding]]:
             )
 
     return report_date, holdings[:10]
+
+
+def _is_holdings_report_stale(report_date: str | None, current_dt: datetime) -> bool:
+    """判断重仓季报是否已过期超过 18 个月（如联接基金残留多年以前的零星旧股票持仓）"""
+    if not report_date:
+        return False
+    try:
+        rpt = datetime.strptime(report_date.strip()[:10], "%Y-%m-%d").date()
+        return (current_dt.date() - rpt).days > 540
+    except ValueError:
+        return False
 
 
 def calculate_holdings_estimate(
@@ -466,12 +481,32 @@ class FundProvider:
                 if isinstance(meta, RawFundMeta):
                     meta_map[code] = meta
 
-            # 仅在工作日已开盘且缺失官方估值时，才按需拉取重仓股表格与三市场实时股价
+            # 识别需按美股核心指数上一交易日涨跌幅估算的 QDII 指数基金（如 270042 纳指 100）
+            us_tracker_map: dict[str, tuple[str, str]] = {}
+            for code in codes:
+                val = val_map.get(code, {})
+                meta = meta_map.get(code)
+                fname = str(val.get("SHORTNAME") or (meta.name if meta else ""))
+                matched = match_us_index_tracker(fname)
+                if matched is not None:
+                    us_tracker_map[code] = matched
+
+            us_index_changes: dict[str, tuple[str, float]] = {}
+            if us_tracker_map:
+                us_index_changes = await fetch_us_index_latest_changes(
+                    self._client,
+                    self._cache,
+                    [pair[0] for pair in us_tracker_map.values()],
+                )
+
+            # 仅工作日开盘且缺失官方估值（非美股指数跟踪基金）时，按需拉重仓股与实时股价
             need_holdings_codes: list[str] = []
             all_secids: list[str] = []
             if intraday_active:
                 candidates: list[str] = []
                 for code in codes:
+                    if code in us_tracker_map:
+                        continue
                     val = val_map.get(code, {})
                     meta = meta_map.get(code)
                     pdate = str(val.get("PDATE") or (meta.latest_nav_date if meta else "") or "")
@@ -545,6 +580,37 @@ class FundProvider:
                     )
                     continue
 
+                # 优先级 1.5（美股 QDII 指数基金专用）：
+                # 若官方净值早于美股最新收盘日，直接使用上一交易日对应美股指数涨跌幅计算
+                if code in us_tracker_map and nav is not None:
+                    t_code, idx_label = us_tracker_map[code]
+                    idx_pair = us_index_changes.get(t_code)
+                    if idx_pair is not None:
+                        idx_trade_date, idx_pct = idx_pair
+                        if not nav_date or idx_trade_date > nav_date:
+                            est_nav_val = round(nav * (1.0 + idx_pct / 100.0), 4)
+                            live_spark = (
+                                [*base_sparkline[-19:], est_nav_val] if base_sparkline else []
+                            )
+                            quotes.append(
+                                FundQuote(
+                                    code=code,
+                                    name=name,
+                                    fund_type=fund_type,
+                                    nav=nav,
+                                    nav_date=nav_date,
+                                    nav_change_pct=nav_change_pct,
+                                    estimated_nav=est_nav_val,
+                                    estimated_change_pct=idx_pct,
+                                    estimate_time=f"{idx_trade_date} {idx_label}",
+                                    source="holdings_estimate",
+                                    holdings_coverage_pct=100.0,
+                                    holdings_report_date=idx_trade_date,
+                                    sparkline=live_spark,
+                                )
+                            )
+                            continue
+
                 # 若今天未开盘（周末/盘前）且该基金净值仍早于上一交易日（如 QDII T-2），
                 # 直接展示最新一期官方净值，绝不叠加旧估算
                 if not intraday_active:
@@ -595,12 +661,17 @@ class FundProvider:
                     )
                     continue
 
-                # 优先级 3（仅限开盘日）：无官方估值但有前十大重仓股，三市场实时股价加权兜底
-                if code in need_holdings_codes and meta and meta.holdings:
+                # 优先级 3（仅限开盘日）：无官方估值但有有效且未过期的重仓股，三市场实时股价加权兜底
+                if (
+                    code in need_holdings_codes
+                    and meta
+                    and meta.holdings
+                    and not _is_holdings_report_stale(meta.holdings_report_date, current_dt)
+                ):
                     est_pct, est_nav, coverage = calculate_holdings_estimate(
                         meta.holdings, stock_quotes, nav
                     )
-                    if est_pct is not None:
+                    if est_pct is not None and coverage >= 10.0:
                         live_spark = (
                             [*base_sparkline[-19:], est_nav]
                             if base_sparkline and est_nav is not None

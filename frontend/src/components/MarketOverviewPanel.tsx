@@ -10,7 +10,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { useMarketOverview } from '../hooks/useMarketOverview';
+import type { MarketOverviewState } from '../hooks/useMarketOverview';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { HoldingStock } from '../types/fund';
 import type {
@@ -197,19 +197,17 @@ function IndexDetailMetricsStrip({ index }: { index: MarketIndexQuote }) {
 }
 
 interface MarketOverviewContentProps {
-  active: boolean;
+  overview: MarketOverviewState;
   theme: ThemeMode;
-  refreshTick?: number;
   onIndexModalOpenChange?: (open: boolean) => void;
 }
 
 export function MarketOverviewContent({
-  active,
+  overview,
   theme,
-  refreshTick = 0,
   onIndexModalOpenChange,
 }: MarketOverviewContentProps) {
-  const { data, loading, error, refresh } = useMarketOverview(active, refreshTick);
+  const { data, loading, error, refresh } = overview;
   const [regionFilter, setRegionFilter] = useState<RegionFilter>('ALL');
   const [sectorCategory, setSectorCategory] = useState<SectorCategory>('industry');
   const [sectorSort, setSectorSort] = useState<SectorSortMode>('change_desc');
@@ -294,7 +292,7 @@ export function MarketOverviewContent({
           </span>
           <button
             type="button"
-            onClick={refresh}
+            onClick={() => refresh(true)}
             className="shrink-0 cursor-pointer rounded-lg border border-red-400/30 px-2.5 py-1 text-[11px] font-medium hover:bg-red-500/15"
           >
             重试
@@ -590,13 +588,18 @@ export function MarketOverviewContent({
 
 interface MarketOverviewDrawerProps {
   open: boolean;
+  overview: MarketOverviewState;
   theme: ThemeMode;
   onClose: () => void;
 }
 
 /** 桌面端宽屏抽屉入口，与「今日复盘」抽屉保持一致交互体验 */
-export function MarketOverviewDrawer({ open, theme, onClose }: MarketOverviewDrawerProps) {
-  const [tick, setTick] = useState(0);
+export function MarketOverviewDrawer({
+  open,
+  overview,
+  theme,
+  onClose,
+}: MarketOverviewDrawerProps) {
   const [childModalOpen, setChildModalOpen] = useState(false);
 
   useEffect(() => {
@@ -638,11 +641,15 @@ export function MarketOverviewDrawer({ open, theme, onClose }: MarketOverviewDra
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setTick((t) => t + 1)}
+              onClick={() => overview.refresh(true)}
+              disabled={overview.loading}
               aria-label="立即刷新全球行情"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-60"
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${overview.loading ? 'animate-spin text-sky-400' : ''}`}
+                aria-hidden="true"
+              />
               刷新
             </button>
             <button
@@ -658,9 +665,8 @@ export function MarketOverviewDrawer({ open, theme, onClose }: MarketOverviewDra
 
         <div className="flex-1 overflow-y-auto p-5">
           <MarketOverviewContent
-            active={open}
+            overview={overview}
             theme={theme}
-            refreshTick={tick}
             onIndexModalOpenChange={setChildModalOpen}
           />
         </div>
