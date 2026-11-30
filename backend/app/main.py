@@ -1,9 +1,9 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 
 from backend.app.config import settings
 from backend.app.routers import auth, funds, market, portfolio
@@ -45,6 +45,25 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def add_frontend_cache_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """禁止 Android WebView 与浏览器缓存入口 index.html，确保云端发布后 App 秒级获取新版"""
+    response: Response = await call_next(request)
+    path = request.url.path
+    content_type = response.headers.get("content-type", "")
+    if path in {"/", "/index.html"} or (
+        not path.startswith("/api/") and "text/html" in content_type
+    ):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    elif path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 @app.get("/api/health", tags=["system"])
