@@ -206,6 +206,18 @@ async def execute_manual_sell(
         created_at=now.strftime("%Y-%m-%d %H:%M:%S"),
     )
     await store.add_trade_if_absent(username_key, trade)
+
+    # 若已启用累计收益追踪且录入了成本单价，自动把本次卖出落袋盈亏累加到
+    # realized_profit 中，确保卖出前后累计总收益守恒
+    if existing.cost_price is not None and existing.cost_price > 0:
+        current_realized = await store.get_realized_profit(username_key)
+        if current_realized is not None:
+            sell_realized = round(sell_shares * (nav - existing.cost_price), 2)
+            await store.set_realized_profit(
+                username_key,
+                round(current_realized + sell_realized, 2),
+            )
+
     return updated_holding, trade
 
 

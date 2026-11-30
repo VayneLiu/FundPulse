@@ -76,6 +76,14 @@ class PortfolioStore(Protocol):
         """幂等写入一条交易或定投成交记录（按 trade.id 防重）"""
         ...
 
+    async def get_realized_profit(self, username_key: str) -> float | None:
+        """读取用户已设置的历史已实现盈亏（元）；未设置返回 None"""
+        ...
+
+    async def set_realized_profit(self, username_key: str, value: float | None) -> None:
+        """写入或清空用户的历史已实现盈亏（元）"""
+        ...
+
 
 class LocalJsonPortfolioStore:
     """基于本地 JSON 文件的线程/协程安全存储实现（用于本地开发与单元测试）"""
@@ -277,6 +285,30 @@ class LocalJsonPortfolioStore:
             await asyncio.to_thread(self._write_root_sync, root)
             return True
 
+    async def get_realized_profit(self, username_key: str) -> float | None:
+        async with self._lock:
+            root = await asyncio.to_thread(self._read_root_sync)
+            bucket = self._ensure_bucket(root, username_key)
+            meta = bucket.get("settings")
+            if not isinstance(meta, dict):
+                return None
+            val = meta.get("realized_profit")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return round(float(val), 2)
+            return None
+
+    async def set_realized_profit(self, username_key: str, value: float | None) -> None:
+        async with self._lock:
+            root = await asyncio.to_thread(self._read_root_sync)
+            bucket = self._ensure_bucket(root, username_key)
+            meta = bucket.setdefault("settings", {})
+            assert isinstance(meta, dict)
+            if value is None:
+                meta.pop("realized_profit", None)
+            else:
+                meta["realized_profit"] = round(float(value), 2)
+            await asyncio.to_thread(self._write_root_sync, root)
+
 
 class FirestorePortfolioStore:
     """基于 Google Cloud Firestore 原生数据库的持久化实现"""
@@ -416,6 +448,20 @@ class FirestorePortfolioStore:
             return True
         except AlreadyExists:
             return False
+
+    async def get_realized_profit(self, username_key: str) -> float | None:
+        snap = await self._user_ref(username_key).get()
+        if not snap.exists:
+            return None
+        data = snap.to_dict() or {}
+        val = data.get("realized_profit")
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return round(float(val), 2)
+        return None
+
+    async def set_realized_profit(self, username_key: str, value: float | None) -> None:
+        cleaned = round(float(value), 2) if value is not None else None
+        await self._user_ref(username_key).set({"realized_profit": cleaned}, merge=True)
 
 
 def create_portfolio_store() -> PortfolioStore:

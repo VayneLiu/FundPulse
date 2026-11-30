@@ -93,4 +93,5 @@ export interface PortfolioStateResponse {
   aip_plans: AipPlan[];
   recent_trades: TradeRecord[];
   newly_settled_aip_count: number;
+  realized_profit: number | null;
 }

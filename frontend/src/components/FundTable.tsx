@@ -301,7 +301,7 @@ export function FundTable({
             <div className="flex items-center justify-between border-b border-slate-800/60 px-4 py-2.5 text-[11px] font-medium text-slate-400">
               <span>{mobileMode === 'holding' ? '持仓基金' : '自选基金'}</span>
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-3">
                 {mobileMode === 'holding' ? (
                   <>
                     <button
@@ -321,8 +321,18 @@ export function FundTable({
                         sortField === 'today_profit' ? 'text-sky-400' : 'hover:text-slate-200'
                       }`}
                     >
-                      今日盈亏
+                      今日
                       {renderSortIcon('today_profit')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMobileHeaderSort('total_profit')}
+                      className={`inline-flex cursor-pointer items-center gap-0.5 transition-colors ${
+                        sortField === 'total_profit' ? 'text-sky-400' : 'hover:text-slate-200'
+                      }`}
+                    >
+                      累计
+                      {renderSortIcon('total_profit')}
                     </button>
                   </>
                 ) : (

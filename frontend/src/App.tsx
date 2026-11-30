@@ -45,6 +45,9 @@ const SyncModal = lazy(() =>
 const HashImportConfirmModal = lazy(() =>
   import('./components/SyncModal').then((m) => ({ default: m.HashImportConfirmModal })),
 );
+const CumulativeProfitModal = lazy(() =>
+  import('./components/CumulativeProfitModal').then((m) => ({ default: m.CumulativeProfitModal })),
+);
 
 interface AuthenticatedDashboardProps {
   user: UserProfile;
@@ -93,6 +96,7 @@ function AuthenticatedDashboard({
     aipPlans,
     aipMap,
     recentTrades,
+    realizedProfit,
     portfolioLoading,
     legacyLocalItems,
     dismissLegacyMigration,
@@ -106,6 +110,7 @@ function AuthenticatedDashboard({
     sellFund,
     saveAipPlan,
     deleteAipPlan,
+    updateRealizedProfit,
   } = useCloudPortfolio(user.username, handleAipSettled);
 
   const codes = useMemo(() => items.map((x) => x.code), [items]);
@@ -120,8 +125,8 @@ function AuthenticatedDashboard({
   const marketOverview = useMarketOverview(true);
 
   const summary = useMemo(
-    () => computePortfolioSummary(items, quotesMap),
-    [items, quotesMap],
+    () => computePortfolioSummary(items, quotesMap, realizedProfit),
+    [items, quotesMap, realizedProfit],
   );
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('holdings');
@@ -139,6 +144,7 @@ function AuthenticatedDashboard({
   }, []);
   const [screenshotImportOpen, setScreenshotImportOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [cumulativeModalOpen, setCumulativeModalOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [tradeModalState, setTradeModalState] = useState<{
     code: string;
@@ -180,7 +186,8 @@ function AuthenticatedDashboard({
         !marketOverviewOpen &&
         !screenshotImportOpen &&
         !tradeModalState &&
-        !syncOpen
+        !syncOpen &&
+        !cumulativeModalOpen
       ) {
         e.preventDefault();
         setSearchOpen(true);
@@ -188,7 +195,15 @@ function AuthenticatedDashboard({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, dailyBriefOpen, marketOverviewOpen, screenshotImportOpen, tradeModalState, syncOpen]);
+  }, [
+    searchOpen,
+    dailyBriefOpen,
+    marketOverviewOpen,
+    screenshotImportOpen,
+    tradeModalState,
+    syncOpen,
+    cumulativeModalOpen,
+  ]);
 
   const handleOpenTrade = useCallback((code: string, tab: TradeModalTab, nameHint?: string) => {
     setTradeModalState({ code, tab, nameHint });
@@ -321,6 +336,7 @@ function AuthenticatedDashboard({
             onOpenSearch={() => setSearchOpen(true)}
             onOpenScreenshotImport={() => setScreenshotImportOpen(true)}
             onOpenSync={() => setSyncOpen(true)}
+            onEditCumulativeProfit={() => setCumulativeModalOpen(true)}
             onRefresh={handleRefreshAll}
             onLogout={onLogout}
           />
@@ -567,6 +583,25 @@ function AuthenticatedDashboard({
             incoming={pendingHashImport}
             onConfirm={(mode) => void handleConfirmHashImport(mode)}
             onCancel={clearPendingHashImport}
+          />
+        </Suspense>
+      ) : null}
+
+      {cumulativeModalOpen ? (
+        <Suspense fallback={null}>
+          <CumulativeProfitModal
+            open={cumulativeModalOpen}
+            holdingProfit={summary.totalProfit}
+            realizedProfit={realizedProfit}
+            onClose={() => setCumulativeModalOpen(false)}
+            onSave={async (nextRealized) => {
+              await updateRealizedProfit(nextRealized);
+              showToast(
+                nextRealized !== null
+                  ? '累计收益初始值已同步至云端'
+                  : '已清空累计收益校准基准',
+              );
+            }}
           />
         </Suspense>
       ) : null}

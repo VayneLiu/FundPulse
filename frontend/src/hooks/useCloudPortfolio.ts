@@ -63,6 +63,7 @@ export function useCloudPortfolio(
   const [items, setItems] = useState<WatchlistItem[]>([]);
   const [aipPlans, setAipPlans] = useState<AipPlan[]>([]);
   const [recentTrades, setRecentTrades] = useState<TradeRecord[]>([]);
+  const [realizedProfit, setRealizedProfit] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [legacyLocalItems, setLegacyLocalItems] = useState<WatchlistItem[] | null>(null);
 
@@ -73,6 +74,11 @@ export function useCloudPortfolio(
       setItems(state.holdings.map(dtoToItem));
       setAipPlans(state.aip_plans);
       setRecentTrades(state.recent_trades);
+      setRealizedProfit(
+        typeof state.realized_profit === 'number' && Number.isFinite(state.realized_profit)
+          ? state.realized_profit
+          : null,
+      );
       if (state.newly_settled_aip_count > 0 && onAipSettled) {
         onAipSettled(state.newly_settled_aip_count);
       }
@@ -90,6 +96,7 @@ export function useCloudPortfolio(
       setItems([]);
       setAipPlans([]);
       setRecentTrades([]);
+      setRealizedProfit(null);
       return;
     }
     setLoading(true);
@@ -245,11 +252,25 @@ export function useCloudPortfolio(
     [applyServerState],
   );
 
+  const updateRealizedProfit = useCallback(
+    async (value: number | null) => {
+      const resp = await authFetch('/api/portfolio/realized-profit', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ realized_profit: value }),
+      });
+      if (!resp.ok) throw new Error(await readApiError(resp, '保存累计收益校准失败'));
+      applyServerState((await resp.json()) as PortfolioStateResponse);
+    },
+    [applyServerState],
+  );
+
   return {
     items,
     aipPlans,
     aipMap,
     recentTrades,
+    realizedProfit,
     portfolioLoading: loading,
     legacyLocalItems,
     dismissLegacyMigration,
@@ -263,5 +284,6 @@ export function useCloudPortfolio(
     sellFund,
     saveAipPlan,
     deleteAipPlan,
+    updateRealizedProfit,
   };
 }

@@ -421,7 +421,7 @@ function renderMobileSourceTag(quote: FundQuote | undefined) {
   return <span className={`text-[11px] ${meta.cls}`}>{meta.label}</span>;
 }
 
-/** 手机端极简原生基金行（0 按钮、左名右数、完整基金名称、轻点进全屏详情） */
+/** 手机端极简原生基金行（0 按钮、完整基金名称、持仓三指标工整对齐、轻点进全屏详情） */
 export const FundMobileCard = memo(function FundMobileCard({
   item,
   quote,
@@ -432,6 +432,58 @@ export const FundMobileCard = memo(function FundMobileCard({
   const name = quote?.name ?? item.nameHint ?? item.code;
   const isHolding = item.shares > 0;
   const hasActiveAip = Boolean(aipPlan?.enabled);
+
+  if (!isHolding) {
+    return (
+      <div
+        onClick={() => onSelect(item.code)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect(item.code);
+          }
+        }}
+        className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 transition-colors active:bg-slate-800/45"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            {item.pinned ? (
+              <Pin className="h-3 w-3 shrink-0 text-sky-400" aria-hidden="true" />
+            ) : null}
+            <h3 className="truncate text-[14.5px] font-medium leading-snug text-slate-100">
+              {name}
+            </h3>
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span className="font-mono-num text-slate-500">{item.code}</span>
+            <span className="text-slate-600">·</span>
+            {renderMobileSourceTag(quote)}
+            {hasActiveAip ? (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="text-sky-400">定投</span>
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="shrink-0 text-right">
+          <div
+            className={`font-mono-num text-[15.5px] font-semibold leading-snug ${trendTextClass(
+              m.displayChangePct,
+            )}`}
+          >
+            {formatPercent(m.displayChangePct)}
+          </div>
+          <div className="mt-1 font-mono-num text-[11.5px] text-slate-400">
+            净值 {formatNav(m.displayNav)}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -444,55 +496,79 @@ export const FundMobileCard = memo(function FundMobileCard({
           onSelect(item.code);
         }
       }}
-      className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 transition-colors active:bg-slate-800/45"
+      className="cursor-pointer px-4 py-3 transition-colors active:bg-slate-800/45"
     >
-      {/* 左侧：宽敞基金名称 + 极轻代码与市值/状态 */}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          {item.pinned ? (
-            <Pin className="h-3 w-3 shrink-0 text-sky-400" aria-hidden="true" />
-          ) : null}
-          <h3 className="truncate text-[14.5px] font-medium leading-snug text-slate-100">
-            {name}
-          </h3>
+      {/* 上半区：完整基金名称 + 代码/定投标记 | 右侧大号当日涨跌幅 */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            {item.pinned ? (
+              <Pin className="h-3 w-3 shrink-0 text-sky-400" aria-hidden="true" />
+            ) : null}
+            <h3 className="truncate text-[14.5px] font-medium leading-snug text-slate-100">
+              {name}
+            </h3>
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+            <span className="font-mono-num">{item.code}</span>
+            {hasActiveAip ? (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="text-sky-400">定投</span>
+              </>
+            ) : null}
+          </div>
         </div>
-        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
-          <span className="font-mono-num text-slate-500">{item.code}</span>
-          {isHolding ? (
-            <>
-              <span className="text-slate-600">·</span>
-              <span className="font-mono-num text-slate-400">{formatMoney(m.holdingValue)}</span>
-            </>
-          ) : (
-            <>
-              <span className="text-slate-600">·</span>
-              {renderMobileSourceTag(quote)}
-            </>
-          )}
-          {hasActiveAip ? (
-            <>
-              <span className="text-slate-600">·</span>
-              <span className="text-sky-400">定投</span>
-            </>
-          ) : null}
-        </div>
-      </div>
 
-      {/* 右侧：醒目红绿涨跌幅 + 今日盈亏（或自选页最新净值） */}
-      <div className="shrink-0 text-right">
         <div
-          className={`font-mono-num text-[15.5px] font-semibold leading-snug ${trendTextClass(
+          className={`shrink-0 font-mono-num text-[15.5px] font-semibold leading-snug ${trendTextClass(
             m.displayChangePct,
           )}`}
         >
           {formatPercent(m.displayChangePct)}
         </div>
-        <div
-          className={`mt-1 font-mono-num text-[11.5px] ${
-            isHolding ? trendTextClass(m.todayProfit) : 'text-slate-400'
-          }`}
-        >
-          {isHolding ? formatMoney(m.todayProfit, true) : `净值 ${formatNav(m.displayNav)}`}
+      </div>
+
+      {/* 下半区：三列工整对齐（持有金额 | 今日盈亏 | 累计盈亏含收益率） */}
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        <div className="min-w-0">
+          <div className="text-[10.5px] text-slate-500">持有金额</div>
+          <div className="mt-0.5 whitespace-nowrap font-mono-num text-[12.5px] font-medium text-slate-200">
+            {formatMoney(m.holdingValue)}
+          </div>
+        </div>
+
+        <div className="min-w-0 text-center">
+          <div className="text-[10.5px] text-slate-500">今日盈亏</div>
+          <div
+            className={`mt-0.5 whitespace-nowrap font-mono-num text-[12.5px] font-semibold ${trendTextClass(
+              m.todayProfit,
+            )}`}
+          >
+            {formatMoney(m.todayProfit, true)}
+          </div>
+        </div>
+
+        <div className="min-w-0 text-right">
+          <div className="flex items-center justify-end gap-1 text-[10.5px] text-slate-500">
+            <span>累计盈亏</span>
+            {m.totalReturnPct !== null ? (
+              <span
+                className={`whitespace-nowrap font-mono-num font-medium ${trendTextClass(
+                  m.totalReturnPct,
+                )}`}
+              >
+                {formatPercent(m.totalReturnPct)}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className={`mt-0.5 whitespace-nowrap font-mono-num text-[12.5px] font-semibold ${trendTextClass(
+              m.totalProfit,
+            )}`}
+          >
+            {m.totalProfit !== null ? formatMoney(m.totalProfit, true) : '--'}
+          </div>
         </div>
       </div>
     </div>

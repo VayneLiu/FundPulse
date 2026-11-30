@@ -156,6 +156,17 @@ class TradeRecord(BaseModel):
     created_at: str
 
 
+class RealizedProfitUpdateRequest(BaseModel):
+    """更新或重置历史已实现盈亏（用于校准账户累计总收益）"""
+
+    realized_profit: float | None = Field(
+        default=None,
+        ge=-1e10,
+        le=1e10,
+        description="历史已实现盈亏金额（元，含过往卖出落袋盈亏）；传 null 表示清空重置",
+    )
+
+
 class PortfolioStateResponse(BaseModel):
     """当前登录用户的完整云端持仓、定投计划与近期交易流水"""
 
@@ -166,4 +177,8 @@ class PortfolioStateResponse(BaseModel):
     recent_trades: list[TradeRecord] = Field(default_factory=list)
     newly_settled_aip_count: int = Field(
         default=0, description="本次请求自动补算入账的定投笔数"
+    )
+    realized_profit: float | None = Field(
+        default=None,
+        description="历史已实现盈亏金额（元）；为 null 表示尚未设置累计收益初始值",
     )

@@ -13,6 +13,7 @@ from backend.app.schemas_portfolio import (
     ManualSellRequest,
     PortfolioHolding,
     PortfolioStateResponse,
+    RealizedProfitUpdateRequest,
     TradeRecord,
     UserProfile,
 )
@@ -43,6 +44,7 @@ async def _build_state_response(
     holdings = await store.list_holdings(user.username)
     plans = await store.list_aip_plans(user.username)
     trades = await store.list_trades(user.username, limit=40)
+    realized_profit = await store.get_realized_profit(user.username)
     return PortfolioStateResponse(
         user=user,
         storage_mode=store.mode,
@@ -50,7 +52,19 @@ async def _build_state_response(
         aip_plans=plans,
         recent_trades=trades,
         newly_settled_aip_count=newly_settled,
+        realized_profit=realized_profit,
     )
+
+
+@router.put("/realized-profit")
+async def update_realized_profit(
+    user: CurrentUserDep,
+    store: PortfolioStoreDep,
+    body: RealizedProfitUpdateRequest,
+) -> PortfolioStateResponse:
+    """设置或清空用户的历史已实现盈亏（用于校准账户累计总收益）"""
+    await store.set_realized_profit(user.username, body.realized_profit)
+    return await _build_state_response(store, user)
 
 
 @router.get("")

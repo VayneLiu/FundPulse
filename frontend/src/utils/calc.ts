@@ -15,8 +15,13 @@ export interface PortfolioSummary {
   totalTodayProfit: number;
   todayReturnPct: number | null;
   totalCostAmount: number;
+  /** 当前在持基金的浮动持仓收益总和 */
   totalProfit: number | null;
   totalReturnPct: number | null;
+  /** 历史已卖出落袋盈亏（未设置时为 null） */
+  realizedProfit: number | null;
+  /** 累计总收益 = 当前持仓收益 + 历史已实现盈亏（未设置初始值时为 null） */
+  cumulativeProfit: number | null;
   holdingCount: number;
   costTrackedCount: number;
 }
@@ -105,11 +110,12 @@ export function computeFundMetrics(
 }
 
 /**
- * 汇总全组合资产市值、今日盈亏与累计收益
+ * 汇总全组合资产市值、今日盈亏、持仓收益与累计总收益（含历史已实现盈亏）
  */
 export function computePortfolioSummary(
   items: WatchlistItem[],
   quotesMap: Map<string, FundQuote>,
+  realizedProfit: number | null = null,
 ): PortfolioSummary {
   let totalHoldingValue = 0;
   let totalTodayProfit = 0;
@@ -143,6 +149,10 @@ export function computePortfolioSummary(
   const totalProfit = costTrackedCount > 0 ? costTrackedValue - totalCostAmount : null;
   const totalReturnPct =
     totalProfit !== null && totalCostAmount > 0 ? (totalProfit / totalCostAmount) * 100 : null;
+  const normalizedRealized =
+    realizedProfit !== null && Number.isFinite(realizedProfit) ? realizedProfit : null;
+  const cumulativeProfit =
+    normalizedRealized !== null ? (totalProfit ?? 0) + normalizedRealized : null;
 
   return {
     totalHoldingValue,
@@ -151,6 +161,8 @@ export function computePortfolioSummary(
     totalCostAmount,
     totalProfit,
     totalReturnPct,
+    realizedProfit: normalizedRealized,
+    cumulativeProfit,
     holdingCount,
     costTrackedCount,
   };

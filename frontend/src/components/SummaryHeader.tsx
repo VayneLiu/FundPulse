@@ -6,6 +6,7 @@ import {
   ImagePlus,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   QrCode,
   RefreshCw,
@@ -36,6 +37,7 @@ interface SummaryHeaderProps {
   onOpenSearch: () => void;
   onOpenScreenshotImport: () => void;
   onOpenSync: () => void;
+  onEditCumulativeProfit: () => void;
   onRefresh: () => void;
   onLogout: () => void;
 }
@@ -64,6 +66,7 @@ export function SummaryHeader({
   onOpenSearch,
   onOpenScreenshotImport,
   onOpenSync,
+  onEditCumulativeProfit,
   onRefresh,
   onLogout,
 }: SummaryHeaderProps) {
@@ -120,7 +123,7 @@ export function SummaryHeader({
 
             <div className="border-l border-slate-800/60 pl-3">
               <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                <span>累计收益</span>
+                <span>持仓收益</span>
                 {summary.totalReturnPct !== null ? (
                   <span
                     className={`font-mono-num font-semibold ${trendTextClass(
@@ -140,6 +143,38 @@ export function SummaryHeader({
               </div>
             </div>
           </div>
+
+          {/* 新增：累计收益（当前持仓收益 + 历史已卖出落袋盈亏），整行点击即可设置/校准初始值 */}
+          <button
+            type="button"
+            onClick={onEditCumulativeProfit}
+            className="mt-3 flex w-full cursor-pointer items-center justify-between gap-2 border-t border-slate-800/60 pt-2.5 text-left transition-opacity active:opacity-75"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span className="font-medium text-slate-300">累计收益</span>
+                <span className="truncate text-[10.5px] text-slate-500">
+                  {summary.realizedProfit !== null
+                    ? `含已实现 ${formatMoney(summary.realizedProfit, true)}`
+                    : '持仓 + 历史卖出'}
+                </span>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {summary.cumulativeProfit !== null ? (
+                <span
+                  className={`font-mono-num text-[16px] font-bold ${trendTextClass(
+                    summary.cumulativeProfit,
+                  )}`}
+                >
+                  {formatMoney(summary.cumulativeProfit, true)}
+                </span>
+              ) : (
+                <span className="text-xs font-medium text-sky-400">设置初始值</span>
+              )}
+              <Pencil className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            </div>
+          </button>
         </div>
       ) : null}
 
@@ -292,8 +327,8 @@ export function SummaryHeader({
           </div>
         </div>
 
-        {/* 三联资产总览大数字卡片 */}
-        <div className="grid grid-cols-3 gap-3">
+        {/* 四联资产总览大数字卡片 */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {/* 卡片 1：总持仓市值 */}
           <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-400">
@@ -303,11 +338,11 @@ export function SummaryHeader({
               </span>
               <span className="font-mono-num text-slate-500">持仓 {summary.holdingCount} 只</span>
             </div>
-            <div className="mt-2 font-mono-num text-[26px] font-bold tracking-tight text-slate-50">
+            <div className="mt-2 font-mono-num text-[24px] font-bold tracking-tight text-slate-50">
               {summary.holdingCount > 0 ? formatMoney(summary.totalHoldingValue) : '¥0.00'}
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              数据仅存本地浏览器，支持二维码一键同步至手机
+              多端云端实时同步，自动结算到期定投
             </p>
           </div>
 
@@ -333,7 +368,7 @@ export function SummaryHeader({
               </span>
             </div>
             <div
-              className={`mt-2 font-mono-num text-[26px] font-bold tracking-tight ${
+              className={`mt-2 font-mono-num text-[24px] font-bold tracking-tight ${
                 summary.holdingCount > 0
                   ? trendTextClass(summary.totalTodayProfit)
                   : 'text-slate-400'
@@ -346,10 +381,10 @@ export function SummaryHeader({
             </p>
           </div>
 
-          {/* 卡片 3：累计持有收益 */}
+          {/* 卡片 3：持仓收益（当前在持基金浮动盈亏） */}
           <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-              <span>累计持仓盈亏（已录成本）</span>
+              <span>持仓收益（当前在持）</span>
               <span
                 className={`font-mono-num text-xs font-semibold ${trendTextClass(
                   summary.totalReturnPct,
@@ -359,7 +394,7 @@ export function SummaryHeader({
               </span>
             </div>
             <div
-              className={`mt-2 font-mono-num text-[26px] font-bold tracking-tight ${trendTextClass(
+              className={`mt-2 font-mono-num text-[24px] font-bold tracking-tight ${trendTextClass(
                 summary.totalProfit,
               )}`}
             >
@@ -368,7 +403,44 @@ export function SummaryHeader({
             <p className="mt-1 text-xs text-slate-500">
               {summary.costTrackedCount > 0
                 ? `已统计 ${summary.costTrackedCount} 只录入成本价的持仓基金`
-                : '点击基金右侧编辑按钮录入成本价即可追踪累计收益'}
+                : '点击基金右侧编辑按钮录入成本价即可追踪持仓收益'}
+            </p>
+          </div>
+
+          {/* 卡片 4：累计收益（当前持仓收益 + 历史已实现盈亏） */}
+          <div className="rounded-xl border border-slate-800 bg-[#0E1223]/95 p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+              <span>累计收益（含已卖出）</span>
+              <button
+                type="button"
+                onClick={onEditCumulativeProfit}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-700/80 px-2 py-0.5 text-[11px] font-medium text-sky-400 transition-colors hover:border-sky-400/60 hover:bg-sky-500/10"
+              >
+                <Pencil className="h-3 w-3" aria-hidden="true" />
+                {summary.realizedProfit !== null ? '校准' : '设置初始值'}
+              </button>
+            </div>
+            {summary.cumulativeProfit !== null ? (
+              <div
+                className={`mt-2 font-mono-num text-[24px] font-bold tracking-tight ${trendTextClass(
+                  summary.cumulativeProfit,
+                )}`}
+              >
+                {formatMoney(summary.cumulativeProfit, true)}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onEditCumulativeProfit}
+                className="mt-2 inline-flex cursor-pointer items-center gap-1.5 text-lg font-semibold text-sky-400 transition-colors hover:text-sky-300"
+              >
+                点击录入初始值
+              </button>
+            )}
+            <p className="mt-1 truncate text-xs text-slate-500">
+              {summary.realizedProfit !== null
+                ? `含历史已实现 ${formatMoney(summary.realizedProfit, true)} · 卖出自动累加`
+                : '录入账户初始累计收益，后续随持仓波动与卖出实时更新'}
             </p>
           </div>
         </div>
