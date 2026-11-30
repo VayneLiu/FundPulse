@@ -95,25 +95,27 @@ export function HomeIndexTickerStrip({
             type="button"
             onClick={() => setSelectedSecid(idx.secid)}
             title={`点击查看 ${idx.name} 分时图、K 线与主力资金流向`}
-            className="flex cursor-pointer items-center justify-between gap-1.5 px-3 py-2 text-left transition-colors hover:bg-slate-800/35 active:bg-slate-800/50 sm:px-4"
+            className="flex cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left transition-colors hover:bg-slate-800/35 active:bg-slate-800/50 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4"
           >
-            <div className="flex min-w-0 items-baseline gap-1.5 sm:gap-2">
-              <span className="shrink-0 text-xs font-medium text-slate-300">{idx.name}</span>
+            <span className="shrink-0 text-xs font-medium text-slate-300">
+              {idx.name}
+            </span>
+            <div className="flex w-full items-baseline justify-between gap-1.5 sm:w-auto sm:flex-1 sm:justify-between">
               <span
-                className={`truncate font-mono-num text-[13px] font-semibold ${trendTextClass(
+                className={`whitespace-nowrap font-mono-num text-[14px] font-bold tracking-tight sm:text-[13px] sm:font-semibold ${trendTextClass(
                   idx.change_pct,
                 )}`}
               >
                 {formatPoint(idx.price)}
               </span>
+              <span
+                className={`shrink-0 whitespace-nowrap font-mono-num text-xs font-bold ${trendTextClass(
+                  idx.change_pct,
+                )}`}
+              >
+                {formatPercent(idx.change_pct)}
+              </span>
             </div>
-            <span
-              className={`shrink-0 font-mono-num text-xs font-bold ${trendTextClass(
-                idx.change_pct,
-              )}`}
-            >
-              {formatPercent(idx.change_pct)}
-            </span>
           </button>
         ))}
       </div>
